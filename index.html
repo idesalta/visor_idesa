@@ -12,8 +12,8 @@
   <title>MAPAS IDESA</title>
   <link rel="icon" href="src/styles/images/idesa_nav.png" type="image/x-icon" />
 
-  <!-- Bootstrap core CSS -->
-  <link rel="stylesheet" href="https://getbootstrap.com/docs/3.3/dist/css/bootstrap.min.css" integrity="sha384-BVYiiSIFeK1dGmJRAkycuHAHRg32OmUcww7on3RYdg4Va+PmSTsz/K68vbdEjh4u" crossorigin="anonymous" />
+  <!-- Bootstrap core CSS (Alojado localmente para maxima seguridad y sin dependencia de CDN) -->
+  <link rel="stylesheet" href="dist/css/bootstrap.min.css" />
 
   <link rel="stylesheet" href="src/js/plugins/jquery/ui/jquery-ui.min.css" />
 
@@ -71,7 +71,7 @@
   <script src="src/js/components/config-tool/configWindow.js"></script>
 
   <!-- Main Styles -->
-  <link rel="stylesheet" href="src/styles/css/main.css" />
+  <link rel="stylesheet" href="src/styles/css/main.css?v=20261202a" />
   <link href="src/styles/css/dashboard.css" rel="stylesheet" />
   <!--   <link href="src/js/components/zoomLevel/ZoomLevel.css" rel="stylesheet"> -->
   <link href="src/js/components/fullscreen/fullscreen.css" rel="stylesheet" />
@@ -80,46 +80,48 @@
   <link href="src/js/components/loadLayersModal/loadLayersModal.css" rel="stylesheet" />
   <link href="src/js/components/context-menu/context-menu.css" rel="stylesheet" />
   <link href="src/js/components/user-message/user-message.css" rel="stylesheet" />
-  <link href="src/js/components/pdfPrinter/pdfPrinter.css" rel="stylesheet" />
+  <link href="src/js/components/pdfPrinter/pdfPrinter.css?v=20261202c" rel="stylesheet" />
   <link href="src/js/components/attributeSearch/attributeSearch.css" rel="stylesheet" />
   <link href="src/js/components/coordinateLocator/coordinateLocator.css" rel="stylesheet" />
   <link href="src/js/components/boxZoom/boxZoom.css" rel="stylesheet" />
   <link href="src/js/components/activeLayersOrder/activeLayersOrder.css" rel="stylesheet" />
   <link href="src/js/components/consultData/consultData.css" rel="stylesheet" />
   <link href="src/js/components/about/about.css" rel="stylesheet" />
-  <link href="src/js/components/login/login.css" rel="stylesheet" />
+  
   <link rel="stylesheet" href="src/js/components/table/table.css" />
   <link rel="stylesheet" href="src/js/components/accessibility/accessibility.css">
 
   <!-- Argenmap basic libraries  -->
   <script src="src/js/utils/analytics/analytics.js"></script>
-  <script src="src/js/utils/constants/constants.js"></script>
+  <script src="src/js/utils/constants/constants.js?v=20261202a"></script>
   <script src="src/js/entities.js"></script>
-  <script src="src/js/utils/functions/functions.js"></script>
+  <script src="src/js/utils/functions/functions.js?v=20261202a"></script>
   <script src="src/js/components/url-interaction/URLInteraction.js"></script>
   <!--   <script src="src/js/components/zoomLevel/ZoomLevel.js"></script> -->
-  <script src="src/js/components/openfiles/openfiles.js"></script>
+  <script src="src/js/components/openfiles/openfiles.js?v=20261202a"></script>
   <script src="src/js/components/loadServices/loadServices.js"></script>
   <!--<script src="src/js/components/loadLayersModal/loadLayersModal.js"></script>-->
   <script src="src/js/components/context-menu/context-menu.js"></script>
   <script src="src/js/components/user-message/user-message.js"></script>
   <script src="src/js/app.js"></script>
   <script src="src/js/components/styles/styles.js"></script>
-  <script src="src/js/components/login/login.js"></script>
+  
   <script src="src/js/components/toolbar/toolbar.js"></script>
   <script src="src/js/components/UI/UserInterface.js"></script>
+  <script src="dist/js/marked.min.js"></script>
   <script src="src/js/components/about/about.js"></script>
-  <script src="src/js/components/geoprocessing/IClipLayer.js"></script>
+  <script src="src/js/components/geoprocessing/IClipLayer.js?v=20261130b"></script>
+  <script src="src/js/components/geoprocessing/IQFieldPackage.js?v=20261130d"></script>
   <script src="src/js/components/attributeSearch/attributeSearch.js"></script>
   <script src="src/js/components/coordinateLocator/coordinateLocator.js"></script>
   <script src="src/js/components/boxZoom/boxZoom.js"></script>
-  <script src="src/js/components/activeLayersOrder/activeLayersOrder.js"></script>
+  <script src="src/js/components/activeLayersOrder/activeLayersOrder.js?v=20261202a"></script>
 
   <!-- Leaflet EditableLabel -->
   <link rel="stylesheet" href="src/js/map/plugins/leaflet/leaflet-editable-label/Leaflet.EditableLabel.css" />
   <script src="src/js/map/plugins/leaflet/leaflet-editable-label/Leaflet.EditableLabel.js"></script>
 
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/2.0.0/marked.min.js"></script>
+  
 
   <!--tabulator-->
   <link rel="stylesheet" href="src/js/plugins/tabulator/tabulator.min.css" />
@@ -157,7 +159,7 @@
       <div class="row center-flex">
         <div class="col-xs-4 col-sm-8 col-md-8 start-flex">
           <div id="logo-navbar" class="navbar-content">
-            <a id="top-left-logo-link" href="#" title="Logo" target="_blank" aria-label="Logo">
+            <a id="top-left-logo-link" href="#" title="Logo" target="_blank" rel="noopener noreferrer" aria-label="Logo">
               <img id="top-left-logo" src="src/styles/images/noimage.webp" alt="Logo" title="Logo" />
             </a>
             <a id="logoText" aria-label="Texto del logo"></a>
@@ -170,7 +172,7 @@
 
         <div id="logo-help" class="navbar-new-content">
           <span class="xxsmall-hide">
-            <a id="top-right-logo-link" href="#" title="Logo" target="_blank" aria-label="Logo">
+            <a id="top-right-logo-link" href="#" title="Logo" target="_blank" rel="noopener noreferrer" aria-label="Logo">
               <img id="top-right-logo" src="src/styles/images/noimage.webp" alt="Logo" title="Logo" />
             </a>
           </span>
@@ -215,10 +217,11 @@
   </div>
 
   <div id="mapa" class="main"></div>
-  <!-- LOGIN SCRIPT -->
-  <div id="login-wrapper" class="justify-content-center"></div>
+  
+  
   <!-- Bootstrap -->
-  <script src="https://getbootstrap.com/docs/3.3/dist/js/bootstrap.min.js" integrity="sha384-Tc5IQib027qvyjSMfHjOMaLkfuWVxZxUPnCJA7l2mCWNIpG9mGCD8wGNIcPD7Txa" crossorigin="anonymous"></script>
+  <!-- Bootstrap (Alojado localmente) -->
+  <script src="dist/js/bootstrap.min.js"></script>
 
   <!-- LOADER PARA DESCARGAS -->
   <div id="download-loader" onclick="this.style.display='none';" title="Haga clic para cerrar" style="
