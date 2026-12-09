@@ -13,9 +13,12 @@ class DataGetter {
    */
   loadMD(url, from, to) {
     return fetch(url)
-      .then((response) => response.text())
+      .then((response) => {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        return response.text();
+      })
       .then((markdown) => {
-        const html = marked(markdown);
+        const html = typeof marked.parse === "function" ? marked.parse(markdown) : marked(markdown);
         const lines = html.split("\n");
         const selectedLines = lines.slice(from, to);
         const selectedText = selectedLines.join("\n");
@@ -23,6 +26,7 @@ class DataGetter {
       })
       .catch((error) => {
         console.error("Error loading the Markdown file:", error);
+        return "";
       });
   }
 
@@ -64,11 +68,7 @@ class AboutUs {
       {
         name: "Funciones",
         id: "load-functions",
-      }/* ,
-      {
-        name: 'Colaboradores',
-        id: 'load-colaboradores',
-      } */,
+      },
     ];
     this.dataGetter = new DataGetter();
     this.check();
@@ -83,79 +83,34 @@ class AboutUs {
 
     this.addReadmeContent();
     this.addFunctionsContent();
-    //this.addContributorsContent();
   }
-
-  /* *
-   * Adds the contributors content to the contributors container.
-
-  addContributorsContent() {
-    this.contributors.sort((a, b) => a.login.localeCompare(b.login));
-    this.contributors.forEach((contributor, i) => {
-      if (contributor.login.toLowerCase() === "dependabot[bot]") {
-        return;
-      }
-      const card = document.createElement('div');
-      card.className = "contributor-card";
-      card.title = "Visitar GitHub";
-      card.addEventListener('click', () => {
-        this.goTo(contributor.html_url);
-      });
-
-      const presentImg = document.createElement('img');
-      presentImg.src = contributor.avatar_url;
-
-      const userName = document.createElement('p');
-      userName.innerHTML = contributor.login;
-
-      presentImg.className = "contributor-img";
-      userName.className = "contributor-user";
-
-      card.appendChild(presentImg);
-      card.appendChild(userName);
-
-      const contributorContainer = document.getElementById("contributors-container");
-      contributorContainer.appendChild(card);
-    });
-  }
- */
 
   /**
    * Adds the functions content to the functions container.
    */
   addFunctionsContent() {
-    this.dataGetter
-      .loadMD("src/docs/features.md", 2, Infinity)
-      .then((selectedText) => {
-        const lines = selectedText.split("\n");
-        const lastIndex = lines.length - 4; // Index of the antepenultimate line
-
-        lines.forEach((line, i) => {
-          if (i > lastIndex) {
-            localStorage.setItem("lastFunctionSeen", i - 3);
-            return; // Ignore lines after the antepenultimate line
-          }
-
-          const divFuncion = document.createElement("div");
-          divFuncion.classList.add("all-function-div");
-
-          if (i % 2 == 0) {
-            divFuncion.classList.add("even-function");
-          }
-
-          if (this.getExited != null && parseInt(this.getExited) < i) {
-            divFuncion.innerHTML = `<strong>¡Nuevo! &nbsp;</strong> ${line}`;
-            divFuncion.classList.add("new-function");
-            this.waitForElementAndAddNoti("load-functions");
-          } else {
-            divFuncion.innerHTML = line;
-          }
-
-          const functionsContainer = document.getElementById(
-            "functions-container",
-          );
-          functionsContainer.prepend(divFuncion);
-        });
+    fetch("src/docs/features.md")
+      .then((response) => {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        return response.text();
+      })
+      .then((markdown) => {
+        if (!markdown) return;
+        const html = typeof marked.parse === "function" ? marked.parse(markdown) : marked(markdown);
+        const functionsContainer = document.getElementById("functions-container");
+        if (functionsContainer) {
+          const wrapper = document.createElement("div");
+          wrapper.className = "features-content-wrapper";
+          wrapper.style.margin = "10px 20px 20px 20px";
+          wrapper.style.lineHeight = "1.5";
+          wrapper.style.textAlign = "left";
+          wrapper.innerHTML = html;
+          functionsContainer.innerHTML = "";
+          functionsContainer.appendChild(wrapper);
+        }
+      })
+      .catch((error) => {
+        console.error("Error loading functions:", error);
       });
   }
 
@@ -164,38 +119,31 @@ class AboutUs {
    */
   addReadmeContent() {
     const innerReadmeText = document.createElement("div");
-    innerReadmeText.style.margin = "15px 20px";
-    innerReadmeText.style.lineHeight = "1.5";
+    innerReadmeText.style.margin = "20px 25px";
+    innerReadmeText.style.lineHeight = "1.6";
     innerReadmeText.style.textAlign = "justify";
 
     innerReadmeText.innerHTML = `
-      <h3 style="margin-top: 0; color: #680205; text-align: center;">Visor de Mapas IDESA</h3>
-      <p>
+      <h3 style="margin-top: 0; color: #680205; text-align: center; font-weight: bold;">Visor de Mapas IDESA</h3>
+      <p style="margin-top: 15px; font-size: 14px; color: #333;">
         <strong>MAPAS IDESA</strong> es el visor web oficial de la <strong>Infraestructura de Datos Espaciales de la Provincia de Salta (IDESA)</strong>. Permite visualizar, explorar y consultar capas de información geográfica pública provincial y nacional.
       </p>
-      <p>
+      <p style="margin-top: 15px; margin-bottom: 25px; font-size: 14px; color: #333;">
         Este desarrollo toma como base tecnológica la plataforma de código abierto <strong>Argenmap</strong> creada por el <strong>Instituto Geográfico Nacional (IGN)</strong>, incorporando extensiones, geoprocesos y adaptaciones específicas para la provincia de Salta.
       </p>
-      <h4 style="margin-bottom: 5px; color: #680205;">Mejoras incorporadas en IDESA:</h4>
-      <ul style="margin-top: 5px; padding-left: 20px;">
-        <li><strong>Geoproceso de recorte de capas:</strong> herramienta interactiva para recortar capas vectoriales activas mediante geometrías dibujadas en pantalla (polígonos Turf.js) y visualización del resultado como nueva capa temática.</li>
-        <li><strong>Consulta interactiva (Popups) de atributos:</strong> identificación y visualización de popups para capas locales y externas añadidas dinámicamente (KML, GeoJSON, Shapefiles, WMS) y capas recortadas.</li>
-        <li><strong>Nuevos mapas base:</strong> integración de capas satelitales e híbridas de alta resolución (Google Satellite y Google Hybrid).</li>
-        <li><strong>Organización y visualización optimizada:</strong> categorización adaptada y menú contextual estilizado para capas activas.</li>
-        <li><strong>Módulo de impresión y exportación a PDF:</strong> ventana modal con vista previa interactiva, títulos personalizables, orientación horizontal/vertical sin franjas blancas y referencias balanceadas.</li>
-        <li><strong>Búsqueda avanzada por atributos:</strong> consulta de capas activas (como Catastro) con filtros lógicos múltiples AND/OR, resaltado vectorial con auto-zoom y descarga en formato KML o GeoJSON.</li>
-        <li><strong>Localizador por coordenadas (GMS / Decimal):</strong> herramienta en barra superior para ubicar puntos ingresando grados, minutos, segundos y hemisferio o grados decimales, con sincronización en tiempo real y marcador animado.</li>
-        <li><strong>Zoom por ventana (+ y -):</strong> acercamiento y alejamiento dinámico dibujando recuadros con el mouse directamente sobre el mapa.</li>
-      </ul>
     `;
 
     let readmeContainer = document.getElementById("readme-container");
-    readmeContainer.prepend(innerReadmeText);
+    if (readmeContainer) {
+      readmeContainer.prepend(innerReadmeText);
+    }
 
     let linkRepo = document.getElementById("link-to-repo");
-    linkRepo.addEventListener("click", () => {
-      this.goTo("https://github.com/idesalta/visor_idesa");
-    });
+    if (linkRepo) {
+      linkRepo.addEventListener("click", () => {
+        this.goTo("https://github.com/idesalta/visor_idesa");
+      });
+    }
   }
 
   /**
@@ -215,11 +163,15 @@ class AboutUs {
     contentToDisplay.forEach((el) =>
       el.classList.add("content-about-deactivate"),
     );
-    contentToDisplay[tabIndex].classList.remove("content-about-deactivate");
+    if (contentToDisplay[tabIndex]) {
+      contentToDisplay[tabIndex].classList.remove("content-about-deactivate");
+    }
 
     const tabsToDisplay = document.querySelectorAll(".tab");
     tabsToDisplay.forEach((el) => el.classList.remove("tab-active"));
-    tabsToDisplay[tabIndex].classList.add("tab-active");
+    if (tabsToDisplay[tabIndex]) {
+      tabsToDisplay[tabIndex].classList.add("tab-active");
+    }
   }
 
   /**
@@ -283,36 +235,27 @@ class AboutUs {
 
   /**
    * Verifica si hay funciones nuevas y muestra el dot solo la primera vez que hay un cambio.
-   * El dot debe mostrarse si:
-   * - No hay lastFunctionSeen en localStorage
-   * - O si hay una línea nueva respecto al valor guardado
    */
   check() {
-    this.dataGetter.loadMD("src/docs/features.md", 2, Infinity).then((selectedText) => {
-      const lines = selectedText.split("\n");
-      const lastIndex = lines.length - 4;
-      const lastFunctionSeen = localStorage.getItem("lastFunctionSeen");
-      const notificationDotShown = localStorage.getItem("notificationDotShown") === "true";
-      let newFunctionIndex = lastIndex;
-      // Si nunca se guardó lastFunctionSeen o hay una línea nueva
-      if (lastFunctionSeen === null || parseInt(lastFunctionSeen, 10) < newFunctionIndex) {
-        // Solo mostrar el dot si no se mostró para este índice
-        if (!notificationDotShown || parseInt(lastFunctionSeen, 10) < newFunctionIndex) {
-          this.addNoti("developerLogo");
-          localStorage.setItem("lastFunctionSeen", newFunctionIndex);
-          localStorage.setItem("notificationDotShown", "true");
+    fetch("src/docs/features.md")
+      .then((response) => (response.ok ? response.text() : ""))
+      .then((markdown) => {
+        if (!markdown) return;
+        const lines = markdown.split("\n").filter((l) => l.trim().startsWith("-"));
+        const count = lines.length;
+        const lastFunctionSeen = localStorage.getItem("lastFunctionSeen");
+        const notificationDotShown = localStorage.getItem("notificationDotShown") === "true";
+        if (lastFunctionSeen === null || parseInt(lastFunctionSeen, 10) < count) {
+          if (!notificationDotShown || parseInt(lastFunctionSeen, 10) < count) {
+            this.addNoti("developerLogo");
+            localStorage.setItem("lastFunctionSeen", count);
+            localStorage.setItem("notificationDotShown", "true");
+          }
         }
-      }
-    });
+      })
+      .catch((err) => console.error(err));
   }
 }
 
 const modalAboutUs = new AboutUs();
 const dataGetter = new DataGetter();
-
-/*
-(async function initializeAboutUs() {
-    const contributorsData = await dataGetter.fetchData('https://api.github.com/repos/ign-argentina/argenmap/contributors');
-    modalAboutUs.contributors = contributorsData;
-})();
-*/

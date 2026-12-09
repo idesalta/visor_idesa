@@ -214,6 +214,26 @@
   cursor: pointer;
 }
 
+.pdf-many-layers-notice {
+  margin-top: 12px;
+  padding: 9px 11px;
+  background: #fffbeb;
+  border: 1px solid #f59e0b;
+  border-radius: 6px;
+  color: #92400e;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.pdf-many-layers-notice i {
+  color: #d97706;
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
 /* Columna derecha: Vista previa interactiva */
 .pdf-modal-preview-pane {
   flex: 0 0 55%;

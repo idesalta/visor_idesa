@@ -96,6 +96,31 @@
 .even-function {
   background-color: #f7edee;
 }
+.features-content-wrapper h3 {
+  color: #680205;
+  font-size: 15px;
+  font-weight: bold;
+  margin-top: 18px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid rgba(104, 2, 5, 0.2);
+  padding-bottom: 4px;
+}
+.features-content-wrapper h3:first-child {
+  margin-top: 5px;
+}
+.features-content-wrapper ul {
+  padding-left: 20px;
+  margin-top: 5px;
+  margin-bottom: 15px;
+}
+.features-content-wrapper li {
+  margin-bottom: 8px;
+  line-height: 1.45;
+  color: #222;
+}
+.features-content-wrapper li strong {
+  color: #111;
+}
 /*
 .contributor-container {
     display: grid;

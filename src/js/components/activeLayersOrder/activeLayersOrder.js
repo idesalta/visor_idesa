@@ -15,6 +15,8 @@ class ActiveLayersOrder {
     this.isPinned = false;
     this._panelObserverAttached = false;
     this._lastRawCount = -1;
+    this._lastRawSig = "";
+    this.layerOpacities = {};
   }
 
   /**
@@ -162,6 +164,13 @@ class ActiveLayersOrder {
           }
         });
       }
+
+      if (window.mapa && typeof window.mapa.on === "function" && !window.mapa._alo_events_attached) {
+        window.mapa._alo_events_attached = true;
+        window.mapa.on("layeradd layerremove", () => {
+          setTimeout(checkAndUpdate, 100);
+        });
+      }
     };
 
     hookGestor();
@@ -175,6 +184,7 @@ class ActiveLayersOrder {
         e.target &&
         e.target.closest &&
         (e.target.closest(".capa") ||
+          e.target.closest(".file-layer") ||
           e.target.closest(".menu-section-btn") ||
           e.target.closest(".name-layer") ||
           e.target.closest("#menuPined"))
@@ -183,18 +193,13 @@ class ActiveLayersOrder {
       }
     });
 
-    // 3. Escuchar eventos en el mapa Leaflet
-    if (window.mapa && typeof window.mapa.on === "function") {
-      window.mapa.on("layeradd layerremove", () => {
-        setTimeout(checkAndUpdate, 100);
-      });
-    }
-
-    // 4. Intervalo periódico ligero de sincronización (cada 700ms)
+    // 3. Intervalo periódico ligero de sincronización (cada 700ms)
     setInterval(() => {
       const raw = this.getRawActiveLayers();
-      if (raw.length !== this._lastRawCount) {
+      const sig = raw.join("|");
+      if (raw.length !== this._lastRawCount || sig !== this._lastRawSig) {
         this._lastRawCount = raw.length;
+        this._lastRawSig = sig;
         checkAndUpdate();
       }
     }, 700);
@@ -265,7 +270,185 @@ class ActiveLayersOrder {
       });
     }
 
+    // Incluir capas agregadas por el usuario (KML/GeoJSON/SHP/GPX y WMS externos activos)
+    const userAdded = typeof addedLayers !== "undefined" && Array.isArray(addedLayers) ? addedLayers : [];
+    userAdded.forEach((al) => {
+      if (!al || !al.isActive) return;
+      if (al.type === "WMS") {
+        const wmsKey = al.name || (al.layer && al.layer.name) || al.file_name;
+        if (wmsKey && !list.includes(wmsKey) && !baseLayers.includes(wmsKey)) {
+          list.push(wmsKey);
+        }
+      } else if (al.type === "file") {
+        const fileKey = al.id || al.name;
+        if (fileKey && !list.includes(fileKey) && !baseLayers.includes(fileKey)) {
+          list.push(fileKey);
+        }
+      }
+    });
+
     return list;
+  }
+
+  /**
+   * Busca una capa en el arreglo global addedLayers por id, name o file_name.
+   */
+  _getAddedLayer(layerName) {
+    if (typeof addedLayers === "undefined" || !Array.isArray(addedLayers)) return null;
+    return (
+      addedLayers.find(
+        (al) =>
+          al &&
+          (al.id === layerName ||
+            al.name === layerName ||
+            al.file_name === layerName ||
+            (al.layer && al.layer.name === layerName))
+      ) || null
+    );
+  }
+
+  /**
+   * Obtiene todas las subcapas Leaflet asociadas a un grupo vectorial (KML, GeoJSON, SHP, etc.).
+   */
+  _getGroupLeafletLayers(groupId) {
+    const result = [];
+    const seen = new Set();
+    const pushLayer = (lyr) => {
+      if (!lyr || seen.has(lyr)) return;
+      seen.add(lyr);
+      result.push(lyr);
+      if (typeof lyr.eachLayer === "function") {
+        lyr.eachLayer((sub) => pushLayer(sub));
+      }
+    };
+
+    if (window.mapa) {
+      if (mapa.groupLayers && Array.isArray(mapa.groupLayers[groupId])) {
+        mapa.groupLayers[groupId].forEach((subName) => {
+          if (typeof mapa.getEditableLayer === "function") {
+            const ed = mapa.getEditableLayer(subName, true);
+            if (ed) pushLayer(ed);
+          }
+        });
+      }
+      if (mapa.editableLayers) {
+        Object.values(mapa.editableLayers).forEach((arr) => {
+          if (Array.isArray(arr)) {
+            arr.forEach((lyr) => {
+              if (lyr && (lyr.id === groupId || lyr.name === groupId)) {
+                pushLayer(lyr);
+              }
+            });
+          }
+        });
+      }
+    }
+
+    if (typeof drawnItems !== "undefined" && drawnItems && drawnItems._layers) {
+      Object.values(drawnItems._layers).forEach((lyr) => {
+        if (lyr && (lyr.id === groupId || lyr.name === groupId)) {
+          pushLayer(lyr);
+        }
+      });
+    }
+
+    return result;
+  }
+
+  /**
+   * Escapa caracteres especiales para inserción segura en HTML.
+   */
+  _escapeHtml(str) {
+    if (!str) return "";
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  /**
+   * Lee la opacidad actual real de la capa (WMS de catálogo, WMS agregado o capa vectorial/KML).
+   */
+  getLayerOpacity(layerName) {
+    const lyr = window.overlayMaps ? window.overlayMaps[layerName] : null;
+    if (lyr) {
+      const candidates = [
+        lyr.options && lyr.options.opacity,
+        lyr._source && lyr._source.options && lyr._source.options.opacity,
+        lyr._source && lyr._source._overlay && lyr._source._overlay.options && lyr._source._overlay.options.opacity,
+      ];
+      for (const rawVal of candidates) {
+        if (rawVal !== undefined && rawVal !== null && rawVal !== "") {
+          const parsed = parseFloat(rawVal);
+          if (!isNaN(parsed)) {
+            return Math.max(0, Math.min(1, parsed));
+          }
+        }
+      }
+    }
+
+    if (this.layerOpacities && typeof this.layerOpacities[layerName] === "number") {
+      return Math.max(0, Math.min(1, this.layerOpacities[layerName]));
+    }
+
+    const menuRange = document.getElementById("range-" + layerName);
+    if (menuRange && menuRange.value !== "") {
+      const parsed = parseFloat(menuRange.value);
+      if (!isNaN(parsed)) {
+        return Math.max(0, Math.min(1, parsed));
+      }
+    }
+
+    return 1;
+  }
+
+  /**
+   * Aplica y persiste la opacidad para WMS y capas vectoriales/KML agregadas.
+   */
+  setLayerOpacity(layerName, val) {
+    const clamped = Math.max(0, Math.min(1, parseFloat(val)));
+    if (isNaN(clamped)) return;
+
+    this.layerOpacities[layerName] = clamped;
+
+    if (window.overlayMaps && window.overlayMaps[layerName]) {
+      const lyr = window.overlayMaps[layerName];
+      lyr.options = lyr.options || {};
+      lyr.options.opacity = clamped;
+      if (typeof lyr.setOpacity === "function") {
+        lyr.setOpacity(clamped);
+      }
+      if (lyr._source && lyr._source.options) {
+        lyr._source.options.opacity = clamped;
+      }
+      const menuRange = document.getElementById("range-" + layerName);
+      if (menuRange) menuRange.value = clamped;
+      return;
+    }
+
+    // Capas vectoriales/KML en addedLayers / mapa.groupLayers
+    const groupLayers = this._getGroupLeafletLayers(layerName);
+    groupLayers.forEach((subLyr) => {
+      if (typeof subLyr.setOpacity === "function") {
+        subLyr.setOpacity(clamped);
+      }
+      if (typeof subLyr.setStyle === "function") {
+        if (typeof subLyr._aloOrigOpacity !== "number") {
+          const baseOp = subLyr.options && subLyr.options.opacity !== undefined ? parseFloat(subLyr.options.opacity) : 1;
+          subLyr._aloOrigOpacity = isNaN(baseOp) ? 1 : baseOp;
+        }
+        if (typeof subLyr._aloOrigFillOpacity !== "number") {
+          const baseFill =
+            subLyr.options && subLyr.options.fillOpacity !== undefined ? parseFloat(subLyr.options.fillOpacity) : 0.2;
+          subLyr._aloOrigFillOpacity = isNaN(baseFill) ? 0.2 : baseFill;
+        }
+        subLyr.setStyle({
+          opacity: subLyr._aloOrigOpacity * clamped,
+          fillOpacity: subLyr._aloOrigFillOpacity * clamped,
+        });
+      }
+    });
   }
 
   /**
@@ -275,6 +458,7 @@ class ActiveLayersOrder {
     const raw = this.getRawActiveLayers();
     const count = raw.length;
     this._lastRawCount = count;
+    this._lastRawSig = raw.join("|");
 
     if (!this.badgeElem) {
       this.badgeElem = document.getElementById("active-layers-badge");
@@ -353,6 +537,24 @@ class ActiveLayersOrder {
           }
           if (title) break;
         }
+      }
+    }
+
+    // 1b. Buscar en capas agregadas por el usuario (KML/GeoJSON/SHP y WMS externos)
+    if (!title) {
+      const addedMatch = this._getAddedLayer(layerName);
+      if (addedMatch) {
+        if (addedMatch.type === "WMS") {
+          title = (addedMatch.layer && addedMatch.layer.title) || addedMatch.name || layerName;
+          section = addedMatch.section || "WMS Externo";
+          tab = "WMS";
+        } else {
+          title = addedMatch.name || addedMatch.file_name || layerName;
+          section = addedMatch.section || "Archivos";
+          const ext = (addedMatch.file_name || "").split(".").pop();
+          tab = ext && ext !== addedMatch.file_name ? ext.toUpperCase() : "Archivo";
+        }
+        return { layerName, title, section, tab, layerId: addedMatch.id || layerId, item: addedMatch };
       }
     }
 
@@ -487,42 +689,41 @@ class ActiveLayersOrder {
 
       layers.forEach((layerName, index) => {
         const meta = this.getLayerMeta(layerName);
-        const lyr = window.overlayMaps ? window.overlayMaps[layerName] : null;
-        let opacityVal = 1;
-        if (lyr && lyr.options && typeof lyr.options.opacity === "number") {
-          opacityVal = lyr.options.opacity;
-        }
+        const opacityVal = this.getLayerOpacity(layerName);
 
         const isMunicipio =
           (meta.tab && meta.tab.toLowerCase().includes("muni")) ||
           (meta.section && meta.section.toLowerCase().includes("lerma"));
         const tagClass = isMunicipio ? "alo-tag municipio" : "alo-tag";
         const tagText = meta.section || meta.tab || "Capa";
+        const safeLayerAttr = this._escapeHtml(layerName);
+        const safeTitle = this._escapeHtml(meta.title);
+        const safeTag = this._escapeHtml(tagText);
 
         html += `
-          <li class="alo-item" data-layer-name="${layerName}" data-index="${index}">
+          <li class="alo-item" data-layer-name="${safeLayerAttr}" data-index="${index}">
             <div class="alo-item-main">
               <span class="alo-drag-handle" title="Haga clic sostenido en este icono para subir o bajar">
                 <i class="fa-solid fa-grip-vertical"></i>
               </span>
               <div class="alo-item-text">
-                <span class="alo-item-title">${meta.title}</span>
+                <span class="alo-item-title">${safeTitle}</span>
                 <div class="alo-item-meta">
-                  <span class="${tagClass}">${tagText}</span>
+                  <span class="${tagClass}">${safeTag}</span>
                 </div>
               </div>
               <div class="alo-item-actions">
-                <button class="alo-action-btn legend-btn" data-layer="${layerName}" title="Ver simbología y leyenda">
+                <button class="alo-action-btn legend-btn" data-layer="${safeLayerAttr}" title="Ver simbología y leyenda">
                   <i class="fa-solid fa-palette"></i>
                 </button>
-                <button class="alo-action-btn remove-btn" data-layer="${layerName}" title="Desactivar capa">
+                <button class="alo-action-btn remove-btn" data-layer="${safeLayerAttr}" title="Desactivar capa">
                   <i class="fa-solid fa-trash-can"></i>
                 </button>
               </div>
             </div>
             <div class="alo-opacity-row">
               <span class="alo-opacity-label"><i class="fa-solid fa-circle-half-stroke"></i> Opacidad:</span>
-              <input type="range" class="alo-opacity-slider" min="0" max="1" step="0.05" value="${opacityVal}" data-layer="${layerName}" draggable="false">
+              <input type="range" class="alo-opacity-slider" min="0" max="1" step="0.05" value="${opacityVal}" data-layer="${safeLayerAttr}" draggable="false">
               <span class="alo-opacity-val">${Math.round(opacityVal * 100)}%</span>
             </div>
           </li>
@@ -594,15 +795,7 @@ class ActiveLayersOrder {
         const valSpan = e.target.parentElement.querySelector(".alo-opacity-val");
         if (valSpan) valSpan.textContent = `${Math.round(val * 100)}%`;
 
-        if (window.overlayMaps && window.overlayMaps[lName]) {
-          const lyr = window.overlayMaps[lName];
-          if (typeof lyr.setOpacity === "function") {
-            lyr.setOpacity(val);
-          }
-          // Sincronizar slider en el menú lateral si existe
-          const menuRange = document.getElementById("range-" + lName);
-          if (menuRange) menuRange.value = val;
-        }
+        this.setLayerOpacity(lName, val);
       };
     });
 
@@ -901,6 +1094,20 @@ class ActiveLayersOrder {
       }
     }
 
+    // 7b. Buscar en capas WMS agregadas por el usuario (addedLayers)
+    const addedMatch = this._getAddedLayer(layerName);
+    if (addedMatch && addedMatch.type === "WMS" && addedMatch.layer) {
+      if (addedMatch.layer.legend) {
+        let lUrl = addedMatch.layer.legend
+          .replace(/forceLabels:off/g, "forceLabels:on")
+          .replace(/forceTitles:off/g, "forceTitles:on");
+        addCandidate(lUrl);
+      }
+      if (addedMatch.layer.host) {
+        buildWmsVariants(addedMatch.layer.host, addedMatch.layer.name || addedMatch.name || layerName);
+      }
+    }
+
     // 8. Fallbacks por heurística de servidores conocidos (IGN, INTA, IDESA)
     const lowerName = layerName.toLowerCase();
     if (
@@ -1015,8 +1222,64 @@ class ActiveLayersOrder {
     const closeBtnOk = document.getElementById("alo-modal-close-ok");
     if (closeBtnOk) closeBtnOk.onclick = closeModal;
 
-    // Cargar la imagen de la leyenda probando las URLs candidatas en cascada
+    // Cargar la imagen de la leyenda probando las URLs candidatas en cascada, o renderizar simbología vectorial para archivos (KML/GeoJSON/SHP)
     const bodyElem = document.getElementById("alo-modal-legend-body");
+    const addedMatch = this._getAddedLayer(layerName);
+
+    if (addedMatch && addedMatch.type !== "WMS") {
+      const subLayers = this._getGroupLeafletLayers(addedMatch.id || layerName);
+      const seenStyles = new Map();
+      subLayers.forEach((sl) => {
+        if (typeof sl.getLatLng === "function" && typeof sl.getRadius !== "function") {
+          seenStyles.set("point", { kind: "point", color: "#2b7cff", fillColor: "#2b7cff" });
+        } else if (typeof sl.getRadius === "function" || sl.type === "circlemarker" || sl.type === "circle") {
+          const c = (sl.options && sl.options.color) || "#3388ff";
+          const fc = (sl.options && sl.options.fillColor) || c;
+          seenStyles.set(`point_${c}_${fc}`, { kind: "point", color: c, fillColor: fc });
+        } else if (sl.type === "polyline" || (typeof L !== "undefined" && sl instanceof L.Polyline && !(sl instanceof L.Polygon))) {
+          const c = (sl.options && sl.options.color) || "#3388ff";
+          seenStyles.set(`line_${c}`, { kind: "line", color: c });
+        } else if (typeof sl.setStyle === "function") {
+          const c = (sl.options && sl.options.color) || "#3388ff";
+          const fc = (sl.options && sl.options.fillColor) || c;
+          seenStyles.set(`poly_${c}_${fc}`, { kind: "polygon", color: c, fillColor: fc });
+        }
+      });
+
+      if (seenStyles.size === 0) {
+        seenStyles.set("default", { kind: "polygon", color: "#3388ff", fillColor: "#3388ff" });
+      }
+
+      const itemsHtml = Array.from(seenStyles.values())
+        .slice(0, 6)
+        .map((st) => {
+          if (st.kind === "point") {
+            return `<div style="display:flex;align-items:center;gap:10px;margin:6px 0;">
+              <span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:${this._escapeHtml(st.fillColor)};border:2px solid #fff;box-shadow:0 0 0 1px ${this._escapeHtml(st.color)};"></span>
+              <span>Puntos / Marcadores</span>
+            </div>`;
+          }
+          if (st.kind === "line") {
+            return `<div style="display:flex;align-items:center;gap:10px;margin:6px 0;">
+              <span style="display:inline-block;width:22px;height:4px;background:${this._escapeHtml(st.color)};border-radius:2px;"></span>
+              <span>Líneas / Recorridos</span>
+            </div>`;
+          }
+          return `<div style="display:flex;align-items:center;gap:10px;margin:6px 0;">
+            <span style="display:inline-block;width:16px;height:14px;background:${this._escapeHtml(st.fillColor)};opacity:0.6;border:2px solid ${this._escapeHtml(st.color)};border-radius:2px;"></span>
+            <span>Polígonos / Áreas</span>
+          </div>`;
+        })
+        .join("");
+
+      bodyElem.innerHTML = `
+        <div style="padding:10px 6px;font-size:13px;color:#333;">
+          <div style="font-weight:600;margin-bottom:8px;color:#680205;">${this._escapeHtml(meta.title)}</div>
+          ${itemsHtml}
+        </div>
+      `;
+      return;
+    }
 
     let currentCandidateIndex = 0;
 
@@ -1204,6 +1467,66 @@ class ActiveLayersOrder {
    */
   deactivateLayer(layerName) {
     const normTarget = this._normalizeName(layerName);
+    delete this.layerOpacities[layerName];
+
+    // 0. Verificar si es una capa agregada por el usuario (KML/archivo o WMS externo)
+    const addedMatch = this._getAddedLayer(layerName);
+    if (addedMatch) {
+      if (addedMatch.type === "file") {
+        if (addedMatch.isActive && typeof clickGeometryLayer === "function") {
+          clickGeometryLayer(addedMatch.id);
+        } else {
+          addedMatch.isActive = false;
+          const flc = document.getElementById("flc-" + addedMatch.id);
+          if (flc) flc.className = "file-layer";
+          if (window.mapa && typeof mapa.hideGroupLayer === "function") {
+            mapa.hideGroupLayer(addedMatch.id);
+          }
+          if (typeof updateNumberofLayers === "function") {
+            updateNumberofLayers(addedMatch.section);
+          }
+          if (typeof showTotalNumberofLayers === "function") {
+            showTotalNumberofLayers();
+          }
+        }
+        setTimeout(() => {
+          this.syncActiveLayersOrder();
+          this.updateBadge();
+          this.render();
+        }, 120);
+        return;
+      }
+
+      if (addedMatch.type === "WMS") {
+        const wmsItem = document.getElementById("srvcLyr-" + addedMatch.id + addedMatch.file_name);
+        if (wmsItem && addedMatch.layer && addedMatch.layer.active && typeof clickWMSLayer === "function") {
+          clickWMSLayer(addedMatch.layer, wmsItem, addedMatch.file_name);
+        } else {
+          addedMatch.isActive = false;
+          if (addedMatch.layer) addedMatch.layer.active = false;
+          if (wmsItem) wmsItem.classList.remove("active");
+          if (window.overlayMaps && window.overlayMaps[addedMatch.name]) {
+            try {
+              if (window.mapa) window.mapa.removeLayer(window.overlayMaps[addedMatch.name]);
+            } catch (e) {}
+            delete window.overlayMaps[addedMatch.name];
+          }
+          if (typeof updateNumberofLayers === "function") {
+            updateNumberofLayers(addedMatch.section);
+          }
+          if (typeof showTotalNumberofLayers === "function") {
+            showTotalNumberofLayers();
+          }
+        }
+        setTimeout(() => {
+          this.syncActiveLayersOrder();
+          this.updateBadge();
+          this.render();
+        }, 120);
+        return;
+      }
+    }
+
     const sidebarEl = this.findSidebarLayerElement(layerName);
 
     // 1. Si el elemento existe en el menú lateral y está activo, disparar su click nativo
@@ -1436,10 +1759,25 @@ class ActiveLayersOrder {
       const sourcesMap = new Map();
 
       bottomToTop.forEach((layerName, index) => {
-        const lyr = window.overlayMaps ? window.overlayMaps[layerName] : null;
-        if (!lyr) return;
-
         const targetZ = 150 + index * 5;
+        const lyr = window.overlayMaps ? window.overlayMaps[layerName] : null;
+        if (!lyr) {
+          // Si es una capa vectorial/KML agregada, aplicar orden visual en Leaflet
+          const vecLayers = this._getGroupLeafletLayers(layerName);
+          vecLayers.forEach((vLyr) => {
+            if (typeof vLyr.bringToFront === "function") {
+              try {
+                vLyr.bringToFront();
+              } catch (e) {}
+            }
+            if (typeof vLyr.setZIndexOffset === "function") {
+              try {
+                vLyr.setZIndexOffset(targetZ);
+              } catch (e) {}
+            }
+          });
+          return;
+        }
 
         // 1. Z-Index y bringToFront en capas de Leaflet
         if (typeof lyr.setZIndex === "function") {
@@ -1449,13 +1787,25 @@ class ActiveLayersOrder {
           lyr.bringToFront();
         }
 
-        if (lyr._overlay) {
-          if (typeof lyr._overlay.setZIndex === "function") {
-            lyr._overlay.setZIndex(targetZ);
+        // Overlay real (tileLayer o imageOverlay de leaflet.wms)
+        const realOverlay = (lyr._source && lyr._source._overlay) || lyr._overlay || lyr;
+        if (realOverlay) {
+          if (typeof realOverlay.setZIndex === "function") {
+            realOverlay.setZIndex(targetZ);
           }
-          if (typeof lyr._overlay.bringToFront === "function") {
-            lyr._overlay.bringToFront();
+          if (typeof realOverlay.bringToFront === "function") {
+            realOverlay.bringToFront();
           }
+          if (typeof realOverlay.getContainer === "function") {
+            const domEl = realOverlay.getContainer();
+            if (domEl) {
+              domEl.style.zIndex = targetZ;
+            }
+          }
+        }
+
+        if (lyr._source && typeof lyr._source.bringToFront === "function") {
+          lyr._source.bringToFront();
         }
 
         // 2. Si la capa pertenece a una fuente L.WMS.Source de GeoServer
@@ -1468,9 +1818,11 @@ class ActiveLayersOrder {
         }
       });
 
-      // 3. Reordenar los subLayers en cada WMS Source para que GeoServer renderice en orden exacto
+      // 3. Reordenar los subLayers en cada WMS Source para que GeoServer renderice en orden exacto (fondo a cima)
+      // SOLO refrescar el overlay si el orden interno de capas en WMS realmente cambió
       sourcesMap.forEach((layersForSource, src) => {
         if (src._subLayers) {
+          const oldKeys = Object.keys(src._subLayers).join(",");
           const newSubLayers = {};
           // En WMS LAYERS=a,b -> 'a' es fondo, 'b' es cima
           layersForSource.forEach((lyrName) => {
@@ -1482,9 +1834,15 @@ class ActiveLayersOrder {
               newSubLayers[k] = src._subLayers[k];
             }
           }
-          src._subLayers = newSubLayers;
-          if (typeof src.update === "function") {
-            src.update();
+          const newKeys = Object.keys(newSubLayers).join(",");
+
+          if (oldKeys !== newKeys) {
+            src._subLayers = newSubLayers;
+            if (typeof src.refreshOverlay === "function") {
+              src.refreshOverlay();
+            } else if (typeof src.update === "function") {
+              src.update();
+            }
           }
         }
       });

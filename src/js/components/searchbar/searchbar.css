@@ -18,7 +18,10 @@
 }
 .search-bar-list {
   position: absolute;
+  top: 100%;
+  left: 0;
   width: 250px;
+  z-index: 1600;
 }
 .list-group-item-heading-gc {
   margin-top: 0;
@@ -41,6 +44,8 @@
   border-bottom-right-radius: 0px;
 }
 #searchbar {
+  position: relative;
+  display: block;
   z-index: 1500;
   border-radius: var(--input-text-border-radius);
 }

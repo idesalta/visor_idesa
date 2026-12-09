@@ -21,12 +21,14 @@ class Geoprocessing {
   editableLayer_name = null;
   _namePrefix = null;
   clipLayerInstance = null;
+  qfieldPackageInstance = null;
   GEOPROCESS = {
     contour: "curvas_de_nivel_",
     waterRise: "cota_",
     buffer: "area_de_influencia_",
     elevationProfile: "perfil_de_elevacion_",
     clipLayer: "recorte_",
+    qfieldPackage: "qfield_",
   };
 
   svgZoomStyle(zoom) {
@@ -90,13 +92,42 @@ class Geoprocessing {
     mainIcons.className = "icons-modalfile";
 
     let f_sec = document.createElement("section");
-    f_sec.style = "width:93%";
+    f_sec.style = "display: flex; align-items: center; flex: 1; cursor: grab; user-select: none; overflow: hidden;";
+    f_sec.innerHTML = `
+      <i class="fa fa-arrows-alt" style="margin-right: 7px; color: #777; font-size: 11px;" title="Arrastrar ventana a cualquier lugar"></i>
+      <span id="mr-title" style="font-weight: bold; font-size: 13px; color: #333; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;">Geoprocesos</span>
+    `;
 
     let s_sec = document.createElement("section");
-    s_sec.style = "width: 7%; display: flex; justify-content: start;";
+    s_sec.style = "display: flex; align-items: center; gap: 8px; justify-content: flex-end;";
+
+    let btnMinimize = document.createElement("a");
+    btnMinimize.id = "btnminimize-icon-modalfile";
+    btnMinimize.className = "icon-modalfile";
+    btnMinimize.title = "Minimizar / Plegar ventana";
+    btnMinimize.style = "cursor: pointer; color: #555; padding: 2px 6px; font-size: 13px;";
+    btnMinimize.innerHTML = '<i class="fa fa-minus" aria-hidden="true"></i>';
+
+    let isMinimized = false;
+    btnMinimize.onclick = (e) => {
+      e.stopPropagation();
+      isMinimized = !isMinimized;
+      if (isMinimized) {
+        $("#mr").addClass("is-minimized");
+        btnMinimize.innerHTML = '<i class="fa fa-window-maximize" aria-hidden="true"></i>';
+        btnMinimize.title = "Restaurar ventana";
+      } else {
+        $("#mr").removeClass("is-minimized");
+        btnMinimize.innerHTML = '<i class="fa fa-minus" aria-hidden="true"></i>';
+        btnMinimize.title = "Minimizar / Plegar ventana";
+      }
+    };
+
     let btnclose = document.createElement("a");
     btnclose.id = "btnclose-icon-modalfile";
     btnclose.className = "icon-modalfile";
+    btnclose.title = "Cerrar";
+    btnclose.style = "cursor: pointer; color: #555; padding: 2px 6px; font-size: 14px;";
     btnclose.innerHTML =
       '<i title="Cerrar" class="fa fa-times icon_close_mf" aria-hidden="true"></i>';
     btnclose.onclick = () => {
@@ -107,6 +138,7 @@ class Geoprocessing {
       e.preventDefault();
       this.closeModal();
     };
+    s_sec.append(btnMinimize);
     s_sec.append(btnclose);
 
     mainIcons.append(f_sec);
@@ -130,9 +162,72 @@ class Geoprocessing {
     document.getElementById("select-process").options[0].text =
       "Seleccione una Opción";
 
-    $("#mr").draggable({
-      containment: "body",
-    });
+    // Arrastre con jQuery UI si está disponible
+    try {
+      $("#mr").draggable({
+        handle: ".icons-modalfile",
+        containment: "window",
+        scroll: false,
+      });
+    } catch (e) {}
+
+    // Redimensionamiento con jQuery UI si está disponible
+    try {
+      if (typeof $.fn.resizable === "function") {
+        $("#mr").resizable({
+          minWidth: 320,
+          minHeight: 180,
+          handles: "e, s, se, w, sw",
+        });
+      }
+    } catch (e) {}
+
+    // Arrastre nativo con mouse y touch (suave y sin trabas)
+    let isDragging = false;
+    let startX = 0, startY = 0, initialLeft = 0, initialTop = 0;
+    const dragTarget = divContainer;
+
+    const startDrag = (e) => {
+      if (e.target.closest("#btnminimize-icon-modalfile") || e.target.closest("#btnclose-icon-modalfile")) {
+        return;
+      }
+      isDragging = true;
+      const point = e.touches ? e.touches[0] : e;
+      startX = point.clientX;
+      startY = point.clientY;
+      const rect = dragTarget.getBoundingClientRect();
+      initialLeft = rect.left;
+      initialTop = rect.top;
+      dragTarget.style.left = initialLeft + "px";
+      dragTarget.style.top = initialTop + "px";
+      dragTarget.style.right = "auto";
+      dragTarget.style.bottom = "auto";
+      document.addEventListener(e.touches ? "touchmove" : "mousemove", onDragMove, { passive: false });
+      document.addEventListener(e.touches ? "touchend" : "mouseup", onDragEnd);
+    };
+
+    const onDragMove = (e) => {
+      if (!isDragging) return;
+      if (e.cancelable) e.preventDefault();
+      const point = e.touches ? e.touches[0] : e;
+      const dx = point.clientX - startX;
+      const dy = point.clientY - startY;
+      const newLeft = Math.max(10, Math.min(window.innerWidth - 80, initialLeft + dx));
+      const newTop = Math.max(10, Math.min(window.innerHeight - 50, initialTop + dy));
+      dragTarget.style.left = newLeft + "px";
+      dragTarget.style.top = newTop + "px";
+    };
+
+    const onDragEnd = () => {
+      isDragging = false;
+      document.removeEventListener("mousemove", onDragMove);
+      document.removeEventListener("mouseup", onDragEnd);
+      document.removeEventListener("touchmove", onDragEnd);
+      document.removeEventListener("touchend", onDragEnd);
+    };
+
+    mainIcons.addEventListener("mousedown", startDrag);
+    mainIcons.addEventListener("touchstart", startDrag, { passive: true });
 
     if (document.getElementById("mr")) {
       document.getElementsByClassName("leaflet-draw-draw-rectangle")[0].style =
@@ -493,6 +588,15 @@ class Geoprocessing {
     }
     if (this.geoprocessId === "clipLayer") {
       this.checkShapeForClip(event);
+    }
+    if (this.geoprocessId === "qfieldPackage") {
+      this.checkShapeForQField(event);
+    }
+  }
+
+  checkShapeForQField(event) {
+    if (this.qfieldPackageInstance && typeof this.qfieldPackageInstance.checkAreaLimit === "function") {
+      this.qfieldPackageInstance.checkAreaLimit(event);
     }
   }
 
@@ -970,6 +1074,29 @@ class Geoprocessing {
 
       this.checkLayersForClip();
     }
+
+    //qfieldPackage
+    else if (this.geoprocessId === "qfieldPackage") {
+      let qfieldDesc = document.createElement("div");
+      qfieldDesc.id = "msgQFieldDesc";
+      qfieldDesc.innerHTML = "Seleccione el área de interés en el mapa (límite máx. <b>25.000 ha</b>) y elija las capas activas a incluir:";
+      qfieldDesc.style = "margin: 8px 0; font-size: 12px; color: #444;";
+      document.getElementsByClassName("form")[1].appendChild(qfieldDesc);
+
+      let qfieldLayersDiv = document.createElement("div");
+      qfieldLayersDiv.id = "qfieldLayersContainer";
+      document.getElementsByClassName("form")[1].appendChild(qfieldLayersDiv);
+
+      let qfieldStatusMsg = document.createElement("div");
+      qfieldStatusMsg.id = "msgQFieldStatus";
+      qfieldStatusMsg.innerHTML = "Dibuje un polígono o rectángulo sobre el área a recortar.";
+      qfieldStatusMsg.style = "margin: 10px 0; font-size: 13px; color: #555;";
+      document.getElementsByClassName("form")[1].appendChild(qfieldStatusMsg);
+
+      if (this.qfieldPackageInstance && typeof this.qfieldPackageInstance.renderLayersChecklist === "function") {
+        this.qfieldPackageInstance.renderLayersChecklist();
+      }
+    }
   }
 
   buildOptionForm(fields) {
@@ -1276,12 +1403,20 @@ class Geoprocessing {
 
     //Execute Button
     let executeLabel =
-      this.geoprocessId === "clipLayer" ? "Recortar y Descargar" : "Ejecutar";
+      this.geoprocessId === "clipLayer" ? "Recortar y Descargar" :
+      this.geoprocessId === "qfieldPackage" ? "Generar Paquete QField" : "Ejecutar";
 
     this.optionsForm.addButton(
       executeLabel,
       () => {
-        if (this.geoprocessId === "buffer") {
+        if (this.geoprocessId === "qfieldPackage") {
+          if (this.qfieldPackageInstance) {
+            this.qfieldPackageInstance.executePackage();
+          } else if (typeof IQFieldPackage !== "undefined") {
+            let qf = new IQFieldPackage();
+            qf.executePackage();
+          }
+        } else if (this.geoprocessId === "buffer") {
           this.executeBuffer();
         } else if (this.geoprocessId === "elevationProfile") {
           //this.executeElevationProfile();
@@ -1536,11 +1671,15 @@ class Geoprocessing {
             waterRise: GeoserviceFactory.WaterRise,
             buffer: GeoserviceFactory.Contour,
             clipLayer: typeof IClipLayer !== "undefined" ? IClipLayer : null,
+            qfieldPackage: typeof IQFieldPackage !== "undefined" ? IQFieldPackage : null,
           };
 
           if (this.geoprocessId === "clipLayer") {
             this.clipLayerInstance = new IClipLayer();
             this.geoprocessing = this.clipLayerInstance;
+          } else if (this.geoprocessId === "qfieldPackage") {
+            this.qfieldPackageInstance = new IQFieldPackage();
+            this.geoprocessing = this.qfieldPackageInstance;
           } else {
             this.geoprocessing = new this.process[this.geoprocessId](
               item.baseUrl,
@@ -1548,6 +1687,9 @@ class Geoprocessing {
             );
           }
           this.buildOptionForm(this.geoprocessing.getFields());
+          if (item && item.name) {
+            $("#mr-title").text(item.name);
+          }
           //this.namePrefix = item.namePrefix;
         },
       },

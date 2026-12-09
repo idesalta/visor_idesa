@@ -42,6 +42,7 @@ class PdfPrinter {
 
     this.cachedRawCanvas = null;
     this.logoCache = null;
+    this.modalSessionId = 0;
   }
 
   /**
@@ -190,6 +191,13 @@ class PdfPrinter {
                 </label>
               </div>
             </div>
+
+            ${capasActivas.length >= 6 ? `
+            <div class="pdf-many-layers-notice">
+              <i class="fas fa-exclamation-triangle"></i>
+              <span>Tenés <strong>${capasActivas.length} capas activas</strong>. Con más de 5–6 capas simultáneas la carga de teselas puede demorar más y las referencias se distribuirán en 2 columnas.</span>
+            </div>
+            ` : ''}
           </div>
 
           <!-- Columna Derecha: Vista Previa en Vivo -->
@@ -221,7 +229,7 @@ class PdfPrinter {
                     <div id="pv-layers-list">
                       ${capasActivas.slice(0, 6).map(c => `
                         <div class="pdf-pv-layer-item">
-                          <span class="pdf-pv-swatch"></span>
+                          <span class="pdf-pv-swatch" ${c.vectorStyles && c.vectorStyles[0] ? `style="background:${this.#escapeHtml(c.vectorStyles[0].fillColor || c.vectorStyles[0].color || '#680205')}"` : ''}></span>
                           <span>${this.#escapeHtml(c.titulo)}</span>
                         </div>
                       `).join('')}
@@ -253,23 +261,26 @@ class PdfPrinter {
 
     document.body.appendChild(overlay);
     this.modalElem = overlay;
+    const sessionId = ++this.modalSessionId;
 
     // Conectar eventos del modal
     this.#setupModalEvents();
 
-    // Actualizar miniatura del mapa para la vista previa
-    this.#updatePreviewMapThumbnail();
+    // Actualizar miniatura del mapa para la vista previa en vivo
+    this.#updatePreviewMapThumbnail(sessionId);
   }
 
   /**
    * Cierra y destruye el modal.
    */
   closeModal() {
+    this.modalSessionId++;
     if (this.modalElem && document.body.contains(this.modalElem)) {
       document.body.removeChild(this.modalElem);
     }
     this.modalElem = null;
     this.cachedRawCanvas = null;
+    this.#restoreMapControlsVisibility();
   }
 
   /**
@@ -357,38 +368,103 @@ class PdfPrinter {
   }
 
   /**
-   * Captura una copia inicial del mapa para la vista previa y la recorta a la proporción exacta.
+   * Determina qué elementos del DOM deben excluirse de la captura de html2canvas
+   * sin alterar la visibilidad de los controles reales en pantalla.
+   * @param {HTMLElement} el
+   * @returns {boolean}
    * @private
    */
-  async #updatePreviewMapThumbnail() {
+  #shouldIgnoreElementForCapture(el) {
+    if (!el) return false;
+    if (
+      el.id === "pdf-modal-overlay" ||
+      el.id === "pdfPrinter" ||
+      el.id === "hideBtnLeft" ||
+      el.id === "hideBtnRight"
+    ) {
+      return true;
+    }
+    if (el.classList && el.classList.contains("leaflet-control-container")) {
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Restaura preventivamente la visibilidad del contenedor de controles Leaflet.
+   * @private
+   */
+  #restoreMapControlsVisibility() {
+    const controlContainer = document.querySelector("#mapa .leaflet-control-container");
+    if (controlContainer && controlContainer.style.display === "none") {
+      controlContainer.style.display = "";
+    }
+  }
+
+  /**
+   * Ejecuta html2canvas con un tiempo máximo de espera para evitar bloqueos en vistas con muchas capas/teselas.
+   * @private
+   */
+  #runHtml2CanvasWithTimeout(mapElem, options, timeoutMs = 8000) {
+    let timerId = null;
+    const timeoutPromise = new Promise((_, reject) => {
+      timerId = setTimeout(() => {
+        reject(new Error(`Tiempo de espera agotado en captura (${timeoutMs} ms)`));
+      }, timeoutMs);
+    });
+    return Promise.race([
+      html2canvas(mapElem, options),
+      timeoutPromise,
+    ]).finally(() => {
+      if (timerId) clearTimeout(timerId);
+    });
+  }
+
+  /**
+   * Captura una copia inicial del mapa para la vista previa y la recorta a la proporción exacta.
+   * Reutiliza la caché del navegador (useCORS: false) y renderiza el canvas directamente para evitar
+   * fallos CORS/SecurityError con mapas base de Google o WMS externos.
+   * @private
+   */
+  async #updatePreviewMapThumbnail(sessionId) {
     try {
       const mapElem = document.getElementById("mapa");
       if (!mapElem || typeof html2canvas === "undefined") return;
 
-      // Ocultar controles Leaflet momentáneamente para captura limpia
-      const controlContainer = mapElem.querySelector(".leaflet-control-container");
-      if (controlContainer) controlContainer.style.display = "none";
-
-      try {
-        this.cachedRawCanvas = await html2canvas(mapElem, {
-          useCORS: true,
+      const rawCanvas = await this.#runHtml2CanvasWithTimeout(
+        mapElem,
+        {
+          useCORS: false,
           allowTaint: true,
           scale: 0.5,
           logging: false,
-          ignoreElements: (el) => el.id === "pdf-modal-overlay" || el.id === "pdfPrinter",
-        });
-      } finally {
-        if (controlContainer) controlContainer.style.display = "";
-      }
+          imageTimeout: 10000,
+          ignoreElements: (el) => this.#shouldIgnoreElementForCapture(el),
+        },
+        20000
+      );
 
+      if (!this.modalElem || this.modalSessionId !== sessionId || this.state === "processing") return;
+
+      this.cachedRawCanvas = rawCanvas;
       this.#renderCroppedPreviewThumbnail();
     } catch (e) {
       console.debug("No se pudo generar miniatura exacta para preview:", e);
+      if (this.modalElem && this.modalSessionId === sessionId) {
+        const placeholder = document.getElementById("pv-map-placeholder");
+        if (placeholder) {
+          placeholder.innerHTML = `
+            <i class="fas fa-map" style="font-size: 16px; margin-bottom: 4px; display: block;"></i>
+            Vista previa lista al imprimir
+          `;
+        }
+      }
     }
   }
 
   /**
    * Recorta la miniatura del mapa para que coincida exactamente con la proporción del PDF (sin franjas blancas).
+   * Renderiza el elemento <canvas> directamente sin toDataURL() para admitir capas sin cabecera CORS.
    * @private
    */
   #renderCroppedPreviewThumbnail() {
@@ -400,12 +476,18 @@ class PdfPrinter {
     const targetRatio = isLandscape ? (200 / 166) : (194 / 175);
 
     const croppedCanvas = this.#cropCanvasToRatio(this.cachedRawCanvas, targetRatio);
+    croppedCanvas.className = "pdf-pv-map-thumb";
+    croppedCanvas.style.width = "100%";
+    croppedCanvas.style.height = "100%";
+    croppedCanvas.style.objectFit = "cover";
+    croppedCanvas.style.display = "block";
+    croppedCanvas.setAttribute("aria-label", "Vista previa mapa");
 
     container.innerHTML = `
-      <img src="${croppedCanvas.toDataURL('image/jpeg', 0.75)}" class="pdf-pv-map-thumb" style="width:100%; height:100%; object-fit:cover;" alt="Vista previa mapa" />
       <div class="pdf-pv-north" id="pv-north" style="display:${this.printSettings.includeScale ? 'block' : 'none'}">N ↑</div>
       <div class="pdf-pv-scale" id="pv-scale" style="display:${this.printSettings.includeScale ? 'block' : 'none'}">Escala gráfica</div>
     `;
+    container.prepend(croppedCanvas);
   }
 
   /**
@@ -415,6 +497,7 @@ class PdfPrinter {
   #cropCanvasToRatio(srcCanvas, targetRatio) {
     const srcW = srcCanvas.width;
     const srcH = srcCanvas.height;
+    if (!srcW || !srcH) return srcCanvas;
     const srcRatio = srcW / srcH;
 
     let cropW, cropH, cropX, cropY;
@@ -449,6 +532,7 @@ class PdfPrinter {
    */
   async #processPrint(directPrint = false) {
     if (this.state === "processing") return;
+    this.modalSessionId++;
 
     const downloadBtn = document.getElementById("pdf-btn-download");
     const printBtn = document.getElementById("pdf-btn-print-direct");
@@ -514,7 +598,7 @@ class PdfPrinter {
   async #captureMapRobustly(mapObj, mapElem) {
     let tempEsriLayer = null;
     let googleLayerToRestore = null;
-    let controlContainer = null;
+    let origGoogleOpacity = 1;
 
     try {
       // --- PASO 1: Solución Satelital Sin Teselas Faltantes (CORS Fix Seguro) ---
@@ -529,6 +613,10 @@ class PdfPrinter {
       });
 
       if (googleLayerToRestore) {
+        origGoogleOpacity =
+          typeof googleLayerToRestore.options?.opacity === "number"
+            ? googleLayerToRestore.options.opacity
+            : 1;
         tempEsriLayer = L.tileLayer(
           "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
           {
@@ -539,9 +627,8 @@ class PdfPrinter {
         );
         tempEsriLayer.addTo(mapObj);
         tempEsriLayer.bringToBack();
-        googleLayerToRestore.setOpacity(0);
 
-        // Esperar a que las teselas satelitales carguen por completo (con límite prudente de 6s)
+        // Esperar a que las teselas satelitales carguen antes de ocultar la capa de Google
         await new Promise((resolve) => {
           let resolved = false;
           const finish = () => {
@@ -553,6 +640,8 @@ class PdfPrinter {
           tempEsriLayer.once("load", finish);
           setTimeout(finish, 6000);
         });
+
+        googleLayerToRestore.setOpacity(0);
       }
 
       // --- PASO 2: Asegurar que todas las teselas de cualquier capa (WMS / Base) hayan finalizado ---
@@ -565,20 +654,14 @@ class PdfPrinter {
               new Promise((res) => {
                 img.addEventListener("load", res, { once: true });
                 img.addEventListener("error", res, { once: true });
-                setTimeout(res, 3500); // Límite por imagen
+                setTimeout(res, 6000); // Límite prudente para redes lentas o múltiples capas
               })
           )
         );
       }
 
-      // Pausa técnica de 250ms para que el navegador termine de pintar las teselas y SVGs
-      await new Promise((res) => setTimeout(res, 250));
-
-      // --- PASO 3: Ocultar TODOS los controles de Leaflet (botones de zoom, dibujo, capas, etc.) ---
-      controlContainer = mapElem.querySelector(".leaflet-control-container");
-      if (controlContainer) {
-        controlContainer.style.display = "none";
-      }
+      // Pausa técnica para que el navegador termine de pintar las teselas y SVGs
+      await new Promise((res) => setTimeout(res, 300));
 
       // Asegurar que los SVG de Leaflet tengan dimensiones explícitas
       const mapRect = mapElem.getBoundingClientRect();
@@ -588,30 +671,57 @@ class PdfPrinter {
         if (!svg.getAttribute("height")) svg.setAttribute("height", `${mapRect.height}`);
       });
 
-      // --- PASO 4: Captura mediante html2canvas con fallback ---
+      // --- PASO 3: Captura mediante html2canvas (excluyendo controles vía ignoreElements) con fallback ---
+      const activeLayersCount = this.#getActiveLayersWithLegends().length;
+      const captureScale = activeLayersCount >= 6 ? 1.25 : (window.devicePixelRatio > 1 ? 1.5 : 2);
+      const captureTimeout = Math.max(this.config.timeout || 20000, activeLayersCount >= 6 ? 35000 : 25000);
+
       let canvas = null;
       if (typeof html2canvas !== "undefined") {
         try {
-          canvas = await html2canvas(mapElem, {
-            useCORS: true,
-            allowTaint: false,
-            scale: window.devicePixelRatio > 1 ? 1.5 : 2,
-            logging: false,
-            ignoreElements: (el) => {
-              return el.id === "pdf-modal-overlay" || el.id === "pdfPrinter";
+          canvas = await this.#runHtml2CanvasWithTimeout(
+            mapElem,
+            {
+              useCORS: true,
+              allowTaint: false,
+              scale: captureScale,
+              logging: false,
+              imageTimeout: 8000,
+              ignoreElements: (el) => this.#shouldIgnoreElementForCapture(el),
             },
-          });
+            captureTimeout
+          );
         } catch (canvasErr) {
-          console.warn("html2canvas tuvo un inconveniente, usando fallback leafletImage:", canvasErr);
+          console.warn("html2canvas tuvo un inconveniente, reintentando a escala 1:", canvasErr);
+          try {
+            canvas = await this.#runHtml2CanvasWithTimeout(
+              mapElem,
+              {
+                useCORS: true,
+                allowTaint: false,
+                scale: 1,
+                logging: false,
+                imageTimeout: 6000,
+                ignoreElements: (el) => this.#shouldIgnoreElementForCapture(el),
+              },
+              15000
+            );
+          } catch (retryErr) {
+            console.warn("Reintento html2canvas falló, usando fallback leafletImage:", retryErr);
+          }
         }
       }
 
-      // Fallback a leafletImage en caso extraordinario
+      // Fallback a leafletImage en caso extraordinario (con timeout corto si solo hay WMS)
       if (!canvas && typeof window.leafletImage !== "undefined") {
         canvas = await new Promise((resolve, reject) => {
           const timeoutId = setTimeout(() => {
-            reject(new Error("Tiempo de espera agotado al capturar mapa con leafletImage."));
-          }, this.config.timeout);
+            reject(
+              new Error(
+                "Tiempo de espera agotado al capturar el mapa. Si tenés muchas capas activas o conexión lenta, probá desactivar algunas capas e intentar nuevamente."
+              )
+            );
+          }, 12000);
 
           window.leafletImage(mapObj, (err, c) => {
             clearTimeout(timeoutId);
@@ -627,16 +737,14 @@ class PdfPrinter {
 
       return canvas;
     } finally {
-      // --- PASO 5: Restaurar estado original del mapa y visibilidad de controles ---
+      // --- PASO 4: Restaurar estado original del mapa ---
       if (tempEsriLayer && mapObj.hasLayer(tempEsriLayer)) {
         mapObj.removeLayer(tempEsriLayer);
       }
       if (googleLayerToRestore) {
-        googleLayerToRestore.setOpacity(1);
+        googleLayerToRestore.setOpacity(origGoogleOpacity);
       }
-      if (controlContainer) {
-        controlContainer.style.display = "";
-      }
+      this.#restoreMapControlsVisibility();
     }
   }
 
@@ -736,7 +844,7 @@ class PdfPrinter {
     if (orientation === "landscape") {
       // --- HORIZONTAL (Landscape) ---
       if (showLegends) {
-        legendW = 75; // mm
+        legendW = capasActivas.length >= 6 ? 88 : 75; // mm (más ancho si hay muchas capas para 2 columnas)
         mapW = availableW - legendW - 4;
         mapH = availableH;
         legendX = mapX + mapW + 4;
@@ -749,7 +857,7 @@ class PdfPrinter {
     } else {
       // --- VERTICAL (Portrait) ---
       if (showLegends) {
-        legendH = 65; // mm (bloque inferior de referencias)
+        legendH = capasActivas.length >= 6 ? 78 : 65; // mm (bloque inferior de referencias)
         mapW = availableW;
         mapH = availableH - legendH - 4;
         legendX = margin;
@@ -812,8 +920,9 @@ class PdfPrinter {
   }
 
   /**
-   * Renderiza el bloque de leyendas de forma equilibrada y ordenada.
-   * En Portrait usa 2 columnas con seguimiento de altura independiente para que no queden huecos.
+   * Renderiza el bloque de leyendas en 2 pasadas:
+   * 1) Pre-carga paralela de imágenes para medir dimensiones reales.
+   * 2) Selección automática de 1 o 2 columnas y escala uniforme para evitar solapamientos o desfasajes.
    * @private
    */
   async #renderLegendsBlock(pdf, capas, x, y, width, height, orientation) {
@@ -834,62 +943,181 @@ class PdfPrinter {
     pdf.setDrawColor(210, 215, 220);
     pdf.line(x, y + 6, x + width, y + 6);
 
+    const startY = y + 8.5;
+    const maxY = y + height - 3.5;
+    const usableH = Math.max(20, maxY - startY);
     const isPortrait = orientation === "portrait";
-    const numCols = isPortrait ? 2 : 1;
+
+    // PASADA 1: Pre-cargar en paralelo todas las imágenes de leyenda
+    const entries = await Promise.all(
+      capas.map(async (c) => {
+        const candidates =
+          Array.isArray(c.legendCandidates) && c.legendCandidates.length > 0
+            ? c.legendCandidates
+            : this.#buildWmsLegendCandidates(c.host, c.name, c.legendURL);
+        let loaded = null;
+        if (candidates.length > 0) {
+          loaded = await this.#loadFirstValidLegendImage(candidates.slice(0, 6));
+        }
+        return { layer: c, candidates, loaded };
+      })
+    );
+
+    // Determinar si conviene 1 o 2 columnas
+    const manyLayers = capas.length >= 6;
+    const titleFontSize = manyLayers ? 6.5 : 7.2;
+    const titleLineStep = manyLayers ? 2.8 : 3.2;
+    const itemGap = manyLayers ? 2.8 : 3.4;
+
+    const estimateSingleColH = () => {
+      const w1 = Math.max(20, width - 8);
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(titleFontSize);
+      let sum = 0;
+      entries.forEach(({ layer, candidates, loaded }) => {
+        const lines = pdf.splitTextToSize(layer.titulo || "", w1).slice(0, 2);
+        sum += lines.length * titleLineStep + 1.2;
+        if (loaded) {
+          const w = Math.min(loaded.natW * 0.25, w1);
+          sum += w / (loaded.natW / loaded.natH);
+        } else if (candidates.length > 0) {
+          sum += 3.6;
+        } else if (Array.isArray(layer.vectorStyles) && layer.vectorStyles.length > 0) {
+          sum += Math.min(3, layer.vectorStyles.length) * 3.4 + 1.0;
+        } else {
+          sum += 3.4;
+        }
+        sum += itemGap;
+      });
+      return sum;
+    };
+
+    const numCols = isPortrait || manyLayers || estimateSingleColH() > usableH ? 2 : 1;
     const colWidth = (width - 6) / numCols;
-    const maxY = y + height - 3;
+    const maxItemW = Math.max(18, colWidth - 5);
 
-    // Altura actual por columna
-    const colY = new Array(numCols).fill(y + 9);
+    // PASADA 2: Calcular factor de escala uniforme si el conjunto supera la capacidad total
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(titleFontSize);
+    let totalTitleGapH = 0;
+    let totalImgNaturalH = 0;
 
-    for (let i = 0; i < capas.length; i++) {
-      const c = capas[i];
+    entries.forEach(({ layer, candidates, loaded }) => {
+      const lines = pdf.splitTextToSize(layer.titulo || "", maxItemW).slice(0, 2);
+      totalTitleGapH += lines.length * titleLineStep + 1.2 + itemGap;
+      if (loaded) {
+        const w = Math.min(loaded.natW * 0.25, maxItemW);
+        totalImgNaturalH += w / (loaded.natW / loaded.natH);
+      } else if (candidates.length > 0) {
+        totalTitleGapH += 3.6;
+      } else if (Array.isArray(layer.vectorStyles) && layer.vectorStyles.length > 0) {
+        totalTitleGapH += Math.min(3, layer.vectorStyles.length) * 3.4 + 1.0;
+      } else {
+        totalTitleGapH += 3.4;
+      }
+    });
 
-      // En Portrait, seleccionar la columna con menor altura ocupada
-      const colIndex = isPortrait ? (colY[0] <= colY[1] ? 0 : 1) : 0;
+    const totalCapacity = numCols * usableH * 0.93;
+    let globalScale = 1.0;
+    if (totalImgNaturalH > 0 && totalTitleGapH + totalImgNaturalH > totalCapacity) {
+      const availableForImgs = Math.max(totalImgNaturalH * 0.35, totalCapacity - totalTitleGapH);
+      globalScale = Math.max(0.42, Math.min(1.0, availableForImgs / totalImgNaturalH));
+    }
+
+    // PASADA 3: Dibujar cada capa equilibrando columnas (siempre columna más corta primero)
+    const colY = new Array(numCols).fill(startY);
+    let omittedCount = 0;
+
+    for (let i = 0; i < entries.length; i++) {
+      const { layer: c, candidates, loaded } = entries[i];
+
+      const colIndex = numCols === 2 ? (colY[0] <= colY[1] ? 0 : 1) : 0;
       const colX = x + 3 + colIndex * colWidth;
 
-      if (colY[colIndex] >= maxY - 4) {
+      if (colY[colIndex] + 7 > maxY) {
+        omittedCount++;
         continue;
       }
 
-      // Nombre de la capa
+      // Título de la capa (recordar que pdf.text usa baseline y dibuja hacia arriba)
       pdf.setFont("helvetica", "bold");
-      pdf.setFontSize(7.2);
+      pdf.setFontSize(titleFontSize);
       pdf.setTextColor(40, 40, 40);
-      const splitTitles = pdf.splitTextToSize(c.titulo, colWidth - 8);
-      for (const line of splitTitles.slice(0, 2)) {
-        if (colY[colIndex] < maxY) {
-          pdf.text(line, colX + 4, colY[colIndex]);
-          colY[colIndex] += 3.2;
+      const splitTitles = pdf.splitTextToSize(c.titulo || "", maxItemW).slice(0, 2);
+      for (const line of splitTitles) {
+        if (colY[colIndex] + titleLineStep <= maxY) {
+          pdf.text(line, colX + 2.5, colY[colIndex] + 2.2);
+          colY[colIndex] += titleLineStep;
         }
       }
+      colY[colIndex] += 1.0;
 
-      // Imagen de leyenda GetLegendGraphic o viñeta de color
-      if (c.host || c.legendURL) {
-        let legendImgUrl = c.legendURL;
-        if (!legendImgUrl && c.host) {
-          legendImgUrl = `${c.host}/wms?service=WMS&request=GetLegendGraphic&format=image%2Fpng&version=1.1.1&layer=${c.name}&transparent=true&scale=1&LEGEND_OPTIONS=fontAntiAliasing:true;dpi:100;fontName:verdana;hideEmptyRules:false;labelMargin:3;forceTitles:off;`;
-        }
-        try {
-          const maxImgW = Math.min(colWidth - 8, isPortrait ? 55 : 65);
-          const imgH = await this.#addLegendImageToPDF(
-            pdf,
-            legendImgUrl,
-            colX + 4,
-            colY[colIndex],
-            maxImgW
-          );
-          colY[colIndex] += Math.max(imgH + 2.5, 3.5);
-        } catch (e) {
-          colY[colIndex] += 2;
-        }
-      } else {
-        // Indicador gráfico para capas vectoriales
+      if (loaded) {
+        const remainingImgH = Math.max(6, maxY - colY[colIndex] - 1.5);
+        const allowSplit = numCols === 1;
+        const drawnH = this.#drawLoadedLegendImage(
+          pdf,
+          loaded,
+          colX + 2.5,
+          colY[colIndex],
+          maxItemW,
+          remainingImgH,
+          globalScale,
+          allowSplit
+        );
+        colY[colIndex] += Math.max(drawnH + itemGap, 3.5);
+      } else if (candidates.length > 0) {
+        // Fallback visual si el WMS externo bloquea CORS en GetLegendGraphic
         pdf.setFillColor(104, 2, 5);
-        pdf.circle(colX + 2, colY[colIndex] - 1.2, 0.9, "F");
-        colY[colIndex] += 2.5;
+        pdf.rect(colX + 2.5, colY[colIndex] + 0.3, 2.6, 2.0, "F");
+        pdf.setFont("helvetica", "normal");
+        pdf.setFontSize(5.8);
+        pdf.setTextColor(110, 110, 110);
+        pdf.text("Capa WMS", colX + 6.5, colY[colIndex] + 2.0);
+        colY[colIndex] += 3.2 + itemGap;
+      } else if (Array.isArray(c.vectorStyles) && c.vectorStyles.length > 0) {
+        for (const vst of c.vectorStyles.slice(0, 3)) {
+          if (colY[colIndex] + 3.4 > maxY) break;
+          const [sr, sg, sb] = this.#hexToRgbArray(vst.color || "#3388ff");
+          const [fr, fg, fb] = this.#hexToRgbArray(vst.fillColor || vst.color || "#3388ff");
+
+          if (vst.kind === "line") {
+            pdf.setDrawColor(sr, sg, sb);
+            pdf.setLineWidth(0.7);
+            pdf.line(colX + 2.5, colY[colIndex] + 1.2, colX + 8.0, colY[colIndex] + 1.2);
+          } else if (vst.kind === "point") {
+            pdf.setFillColor(fr, fg, fb);
+            pdf.setDrawColor(sr, sg, sb);
+            pdf.setLineWidth(0.25);
+            pdf.circle(colX + 5.0, colY[colIndex] + 1.1, 1.15, "FD");
+          } else {
+            pdf.setFillColor(fr, fg, fb);
+            pdf.setDrawColor(sr, sg, sb);
+            pdf.setLineWidth(0.3);
+            pdf.rect(colX + 2.5, colY[colIndex] + 0.1, 4.5, 2.4, "FD");
+          }
+
+          pdf.setFont("helvetica", "normal");
+          pdf.setFontSize(6.0);
+          pdf.setTextColor(80, 80, 80);
+          pdf.text(vst.label || "Vector", colX + 9.5, colY[colIndex] + 2.1);
+          colY[colIndex] += 3.4;
+        }
+        colY[colIndex] += itemGap;
+      } else {
+        pdf.setFillColor(104, 2, 5);
+        pdf.circle(colX + 4.0, colY[colIndex] + 1.1, 1.0, "F");
+        colY[colIndex] += 3.2 + itemGap;
       }
+    }
+
+    if (omittedCount > 0) {
+      pdf.setFont("helvetica", "italic");
+      pdf.setFontSize(6.0);
+      pdf.setTextColor(120, 120, 120);
+      pdf.text(`+ ${omittedCount} capa(s) adicional(es) por espacio`, x + width - 3, y + height - 1.5, {
+        align: "right",
+      });
     }
   }
 
@@ -912,7 +1140,142 @@ class PdfPrinter {
   }
 
   /**
-   * Obtiene las capas activas con sus metadatos de leyenda.
+   * Convierte color hexadecimal (#RRGGBB o #RGB) a arreglo [r, g, b].
+   * @private
+   */
+  #hexToRgbArray(hex) {
+    if (!hex || typeof hex !== "string") return [51, 136, 255];
+    let clean = hex.trim().replace("#", "");
+    if (clean.length === 3) {
+      clean = clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2];
+    }
+    if (!/^[0-9a-f]{6}$/i.test(clean)) return [51, 136, 255];
+    return [
+      parseInt(clean.slice(0, 2), 16),
+      parseInt(clean.slice(2, 4), 16),
+      parseInt(clean.slice(4, 6), 16),
+    ];
+  }
+
+  /**
+   * Construye URLs candidatas limpias para GetLegendGraphic de WMS (catálogo y WMS agregados).
+   * @private
+   */
+  #buildWmsLegendCandidates(rawHost, layerName, rawLegendUrl) {
+    const candidates = [];
+    const pushUrl = (u) => {
+      if (!u || typeof u !== "string") return;
+      const clean = u.trim();
+      if (clean.startsWith("http") && !clean.includes("/wms/ows") && !candidates.includes(clean)) {
+        candidates.push(clean);
+      }
+    };
+
+    if (rawLegendUrl) {
+      const cleaned = rawLegendUrl
+        .replace(/forceLabels:off/g, "forceLabels:on")
+        .replace(/forceTitles:off/g, "forceTitles:on");
+      pushUrl(cleaned);
+    }
+
+    if (rawHost && layerName) {
+      let host = rawHost.trim().replace(/\/+$/, "");
+      if (host.endsWith("/wms/ows")) {
+        host = host.replace(/\/wms\/ows$/, "/wms");
+      } else if (!/\/(wms|ows)(\?|$)/i.test(host) && !host.includes("?")) {
+        host = `${host}/wms`;
+      }
+      const sep = host.includes("?") ? "&" : "?";
+      const cleanLayer = layerName.trim();
+
+      pushUrl(
+        `${host}${sep}service=WMS&request=GetLegendGraphic&format=image%2Fpng&version=1.1.1&layer=${encodeURIComponent(cleanLayer)}&transparent=true&scale=1&LEGEND_OPTIONS=fontAntiAliasing:true;dpi:100;fontName:verdana;hideEmptyRules:false;labelMargin:3;forceLabels:on;forceTitles:off;`
+      );
+      pushUrl(
+        `${host}${sep}service=WMS&request=GetLegendGraphic&format=image/png&version=1.1.1&layer=${encodeURIComponent(cleanLayer)}&transparent=true`
+      );
+      pushUrl(
+        `${host}${sep}service=WMS&request=GetLegendGraphic&format=image/png&version=1.3.0&layer=${encodeURIComponent(cleanLayer)}&transparent=true`
+      );
+    }
+
+    return candidates;
+  }
+
+  /**
+   * Extrae simbología vectorial (tipo de geometría y colores) de capas agregadas (KML, GeoJSON, SHP, GPX).
+   * @private
+   */
+  #extractVectorLegendStyles(groupId, geojsonData) {
+    const stylesMap = new Map();
+    const registerLayer = (sl) => {
+      if (!sl) return;
+      if (typeof sl.getLatLng === "function" && typeof sl.getRadius !== "function") {
+        stylesMap.set("point", { kind: "point", color: "#2b7cff", fillColor: "#2b7cff", label: "Puntos" });
+      } else if (typeof sl.getRadius === "function" || sl.type === "circlemarker" || sl.type === "circle") {
+        const c = (sl.options && sl.options.color) || "#3388ff";
+        const fc = (sl.options && sl.options.fillColor) || c;
+        stylesMap.set(`point_${c}_${fc}`, { kind: "point", color: c, fillColor: fc, label: "Puntos" });
+      } else if (
+        sl.type === "polyline" ||
+        (typeof L !== "undefined" && sl instanceof L.Polyline && !(sl instanceof L.Polygon))
+      ) {
+        const c = (sl.options && sl.options.color) || "#3388ff";
+        stylesMap.set(`line_${c}`, { kind: "line", color: c, label: "Líneas" });
+      } else if (typeof sl.setStyle === "function") {
+        const c = (sl.options && sl.options.color) || "#3388ff";
+        const fc = (sl.options && sl.options.fillColor) || c;
+        stylesMap.set(`poly_${c}_${fc}`, { kind: "polygon", color: c, fillColor: fc, label: "Polígonos" });
+      }
+      if (typeof sl.eachLayer === "function") {
+        sl.eachLayer((child) => registerLayer(child));
+      }
+    };
+
+    if (typeof mapa !== "undefined" && mapa) {
+      if (mapa.groupLayers && Array.isArray(mapa.groupLayers[groupId])) {
+        mapa.groupLayers[groupId].forEach((subName) => {
+          if (typeof mapa.getEditableLayer === "function") {
+            registerLayer(mapa.getEditableLayer(subName, true));
+          }
+        });
+      }
+      if (mapa.editableLayers) {
+        Object.values(mapa.editableLayers).forEach((arr) => {
+          if (Array.isArray(arr)) {
+            arr.forEach((lyr) => {
+              if (lyr && (lyr.id === groupId || lyr.name === groupId)) {
+                registerLayer(lyr);
+              }
+            });
+          }
+        });
+      }
+    }
+
+    if (stylesMap.size === 0 && geojsonData && Array.isArray(geojsonData.features)) {
+      geojsonData.features.forEach((f) => {
+        const gt = ((f.geometry && f.geometry.type) || "").toLowerCase();
+        const st = (f.properties && f.properties.styles) || {};
+        if (gt.includes("point")) {
+          stylesMap.set("point", { kind: "point", color: st.color || "#2b7cff", fillColor: st.fillColor || st.color || "#2b7cff", label: "Puntos" });
+        } else if (gt.includes("line")) {
+          stylesMap.set("line", { kind: "line", color: st.color || "#3388ff", label: "Líneas" });
+        } else if (gt.includes("polygon")) {
+          stylesMap.set("polygon", { kind: "polygon", color: st.color || "#3388ff", fillColor: st.fillColor || st.color || "#3388ff", label: "Polígonos" });
+        }
+      });
+    }
+
+    if (stylesMap.size === 0) {
+      stylesMap.set("default", { kind: "polygon", color: "#3388ff", fillColor: "#3388ff", label: "Vector" });
+    }
+
+    return Array.from(stylesMap.values());
+  }
+
+  /**
+   * Obtiene las capas activas con sus metadatos de leyenda (catálogo, WMS agregados y archivos KML/vectoriales).
    * @private
    */
   #getActiveLayersWithLegends() {
@@ -921,28 +1284,109 @@ class PdfPrinter {
       if (typeof gestorMenu !== "undefined" && gestorMenu.getActiveLayersWithoutBasemap) {
         const catalogLayers = gestorMenu.getActiveLayersWithoutBasemap();
         catalogLayers.forEach((l) => {
+          const name = l.name || l.nombre || "Capa";
+          const host = l.host || null;
+          const legendURL = l.legendURL || null;
           list.push({
-            name: l.name || l.nombre || "Capa",
+            name: name,
             titulo: l.titulo || l.name || "Capa activa",
-            host: l.host || null,
-            legendURL: l.legendURL || null,
+            host: host,
+            legendURL: legendURL,
+            legendCandidates: this.#buildWmsLegendCandidates(host, name, legendURL),
           });
         });
       }
 
-      // Añadir también capas agregadas por el usuario o capas recortadas si existen
-      if (typeof gestorMenu !== "undefined" && gestorMenu.addedLayers) {
-        Object.keys(gestorMenu.addedLayers).forEach((id) => {
-          const lyr = gestorMenu.addedLayers[id];
-          const name = lyr.name || lyr.options?.name || id;
-          if (!list.some((item) => item.name === name || item.titulo === name)) {
+      // Añadir capas agregadas por el usuario (WMS externos, KML, GeoJSON, SHP, GPX, geoprocesos, dibujos)
+      const userAdded = typeof addedLayers !== "undefined" && Array.isArray(addedLayers) ? addedLayers : [];
+      userAdded.forEach((lyr) => {
+        if (!lyr || !lyr.isActive) return;
+
+        if (lyr.type === "WMS") {
+          const meta = lyr.layer || {};
+          const name = lyr.name || meta.name || lyr.file_name;
+          const titulo = meta.title || lyr.name || "WMS externo";
+          const host = meta.host || null;
+          const legendURL = meta.legend || null;
+
+          let candidates = [];
+          if (
+            window.activeLayersOrderInstance &&
+            typeof window.activeLayersOrderInstance.getLayerLegendCandidates === "function"
+          ) {
+            candidates = window.activeLayersOrderInstance.getLayerLegendCandidates(name);
+          }
+          if (!candidates || candidates.length === 0) {
+            candidates = this.#buildWmsLegendCandidates(host, name, legendURL);
+          } else {
+            // Priorizar candidatos construidos desde el host/legend real del WMS agregado
+            const direct = this.#buildWmsLegendCandidates(host, name, legendURL);
+            candidates = [...direct, ...candidates.filter((u) => !direct.includes(u))];
+          }
+
+          if (!list.some((item) => item.name === name)) {
             list.push({
               name: name,
-              titulo: name,
-              host: null,
-              legendURL: null,
+              titulo: titulo,
+              host: host,
+              legendURL: legendURL,
+              legendCandidates: candidates,
             });
           }
+        } else {
+          const name = lyr.id || lyr.name;
+          const titulo = lyr.name || lyr.file_name || lyr.id || "Capa agregada";
+          if (!list.some((item) => item.name === name || item.titulo === titulo)) {
+            list.push({
+              name: name,
+              titulo: titulo,
+              host: null,
+              legendURL: null,
+              vectorStyles: this.#extractVectorLegendStyles(lyr.id || name, lyr.layer),
+            });
+          }
+        }
+      });
+
+      // Fallback para overlays activos en window.overlayMaps no incluidos aún
+      if (typeof overlayMaps !== "undefined" && overlayMaps) {
+        const baseList =
+          typeof gestorMenu !== "undefined" && Array.isArray(gestorMenu.availableBaseLayers)
+            ? gestorMenu.availableBaseLayers
+            : [];
+        Object.keys(overlayMaps).forEach((k) => {
+          if (!k || baseList.includes(k) || list.some((item) => item.name === k)) return;
+          const oLyr = overlayMaps[k];
+          const host =
+            (oLyr && oLyr._source && oLyr._source._url) ||
+            (oLyr && oLyr._url) ||
+            null;
+          const titulo =
+            (oLyr && oLyr._source && oLyr._source.options && oLyr._source.options.title) || k;
+          list.push({
+            name: k,
+            titulo: titulo,
+            host: host,
+            legendURL: null,
+            legendCandidates: this.#buildWmsLegendCandidates(host, k, null),
+          });
+        });
+      }
+
+      // Respetar el orden configurado por el usuario en Capas Activas si está disponible
+      if (
+        window.activeLayersOrderInstance &&
+        Array.isArray(window.activeLayersOrderInstance.activeOrder) &&
+        window.activeLayersOrderInstance.activeOrder.length > 0
+      ) {
+        const order = window.activeLayersOrderInstance.activeOrder;
+        list.sort((a, b) => {
+          const ia = order.indexOf(a.name);
+          const ib = order.indexOf(b.name);
+          if (ia === -1 && ib === -1) return 0;
+          if (ia === -1) return 1;
+          if (ib === -1) return -1;
+          return ia - ib;
         });
       }
     } catch (e) {
@@ -953,40 +1397,154 @@ class PdfPrinter {
   }
 
   /**
-   * Agrega imagen de leyenda al PDF.
+   * Divide una imagen de leyenda muy alta en 2 columnas paralelas cortando en una fila en blanco
+   * para maximizar la legibilidad sin cortar categorías a la mitad.
    * @private
    */
-  async #addLegendImageToPDF(pdf, legendImg, x, y, maxWidth = 50) {
-    return new Promise((resolve) => {
-      if (!legendImg) return resolve(0);
-      const img = new Image();
-      img.crossOrigin = "anonymous";
-      const timer = setTimeout(() => resolve(0), 4000); // Timeout rápido por imagen
+  #splitTallLegendToColumns(img) {
+    try {
+      const w = img.naturalWidth || img.width;
+      const h = img.naturalHeight || img.height;
+      if (!w || !h || h < 60) return null;
 
-      img.onload = () => {
-        clearTimeout(timer);
-        try {
-          const aspect = img.width / img.height;
-          let finalW = Math.min(img.width * 0.22, maxWidth);
-          let finalH = finalW / aspect;
-          if (finalH > 28) {
-            finalH = 28;
-            finalW = finalH * aspect;
+      const srcCanvas = document.createElement("canvas");
+      srcCanvas.width = w;
+      srcCanvas.height = h;
+      const sctx = srcCanvas.getContext("2d");
+      sctx.drawImage(img, 0, 0);
+
+      const imgData = sctx.getImageData(0, 0, w, h).data;
+      const isBlankRow = (row) => {
+        const rowOffset = row * w * 4;
+        for (let x = 0; x < w; x += 2) {
+          const idx = rowOffset + x * 4;
+          const a = imgData[idx + 3];
+          if (a >= 25) {
+            const r = imgData[idx];
+            const g = imgData[idx + 1];
+            const b = imgData[idx + 2];
+            if (r < 245 || g < 245 || b < 245) {
+              return false;
+            }
           }
-          pdf.addImage(img, "PNG", x, y, finalW, finalH);
-          resolve(finalH);
-        } catch (e) {
-          resolve(0);
         }
+        return true;
       };
 
-      img.onerror = () => {
-        clearTimeout(timer);
-        resolve(0);
-      };
+      const mid = Math.floor(h / 2);
+      const minR = Math.floor(h * 0.35);
+      const maxR = Math.floor(h * 0.65);
+      let splitY = -1;
 
-      img.src = legendImg;
-    });
+      for (let offset = 0; offset <= maxR - minR; offset++) {
+        if (mid + offset <= maxR && isBlankRow(mid + offset)) {
+          splitY = mid + offset;
+          break;
+        }
+        if (mid - offset >= minR && isBlankRow(mid - offset)) {
+          splitY = mid - offset;
+          break;
+        }
+      }
+
+      if (splitY <= 0) {
+        splitY = mid;
+      }
+
+      const gap = 12;
+      const topH = splitY;
+      const botH = h - splitY;
+      const outCanvas = document.createElement("canvas");
+      outCanvas.width = w * 2 + gap;
+      outCanvas.height = Math.max(topH, botH);
+      const octx = outCanvas.getContext("2d");
+      octx.fillStyle = "#ffffff";
+      octx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+      octx.drawImage(srcCanvas, 0, 0, w, topH, 0, 0, w, topH);
+      octx.drawImage(srcCanvas, 0, splitY, w, botH, w + gap, 0, w, botH);
+      return outCanvas;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /**
+   * Carga secuencialmente una lista de URLs candidatas de GetLegendGraphic hasta obtener una válida (>1x1 px).
+   * @private
+   */
+  async #loadFirstValidLegendImage(candidates) {
+    for (const url of candidates) {
+      const loaded = await new Promise((resolve) => {
+        if (!url) return resolve(null);
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        const timer = setTimeout(() => resolve(null), 4000);
+        img.onload = () => {
+          clearTimeout(timer);
+          const natW = img.naturalWidth || img.width;
+          const natH = img.naturalHeight || img.height;
+          if (natW <= 1 && natH <= 1) return resolve(null);
+          resolve({ img, natW, natH });
+        };
+        img.onerror = () => {
+          clearTimeout(timer);
+          resolve(null);
+        };
+        img.src = url;
+      });
+      if (loaded) return loaded;
+    }
+    return null;
+  }
+
+  /**
+   * Dibuja una imagen de leyenda ya cargada respetando escala global, ancho máximo y alto disponible.
+   * @private
+   */
+  #drawLoadedLegendImage(pdf, loaded, x, y, maxWidth, maxHeight, globalScale = 1.0, allowSplit = false) {
+    try {
+      const { img, natW, natH } = loaded;
+      const safeMaxH = Math.max(6, maxHeight);
+      const safeMaxW = Math.max(18, maxWidth);
+
+      const aspect1 = natW / natH;
+      let finalW = Math.min(natW * 0.25 * globalScale, safeMaxW);
+      let finalH = finalW / aspect1;
+      let sourceToDraw = img;
+
+      if (finalH > safeMaxH) {
+        if (allowSplit && natH > natW * 1.4) {
+          const scale1 = Math.min(safeMaxW / natW, safeMaxH / natH);
+          const scale2 = Math.min(safeMaxW / (natW * 2 + 12), safeMaxH / (natH * 0.55));
+          if (scale2 > scale1 * 1.15) {
+            const splitCanvas = this.#splitTallLegendToColumns(img);
+            if (splitCanvas) {
+              const sAspect = splitCanvas.width / splitCanvas.height;
+              finalW = Math.min(splitCanvas.width * 0.25 * globalScale, safeMaxW);
+              finalH = finalW / sAspect;
+              if (finalH > safeMaxH) {
+                finalH = safeMaxH;
+                finalW = finalH * sAspect;
+              }
+              sourceToDraw = splitCanvas;
+            }
+          }
+        }
+        if (finalH > safeMaxH) {
+          finalH = safeMaxH;
+          finalW = finalH * aspect1;
+        }
+      }
+
+      if (sourceToDraw instanceof HTMLCanvasElement) {
+        pdf.addImage(sourceToDraw.toDataURL("image/png"), "PNG", x, y, finalW, finalH);
+      } else {
+        pdf.addImage(sourceToDraw, "PNG", x, y, finalW, finalH);
+      }
+      return finalH;
+    } catch (e) {
+      return 0;
+    }
   }
 
   /**

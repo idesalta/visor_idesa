@@ -364,7 +364,7 @@ class UImf {
     let span_name = document.createElement("span");
     span_name.className = "name";
     span_name.title = "Editar Nombre de Capa";
-    span_name.innerHTML = currentLayers[i_id].name;
+    span_name.textContent = currentLayers[i_id].name;
     span_name.onclick = function () {
       span_name.style = "display:none;";
       finput_name.value = currentLayers[i_id].name;
@@ -379,19 +379,19 @@ class UImf {
       if (e.key === "Enter" || e.keyCode === 13) {
         currentLayers[i_id].name = finput_name.value;
         finput_name.style = "display:none";
-        span_name.innerHTML = currentLayers[i_id].name;
+        span_name.textContent = currentLayers[i_id].name;
         span_name.style = "display:block;";
       }
     };
     finput_name.onblur = function () {
       finput_name.style = "display:none";
-      span_name.innerHTML = currentLayers[i_id].name;
+      span_name.textContent = currentLayers[i_id].name;
       span_name.style = "display:block;";
     };
 
     let span_size = document.createElement("span");
     span_size.className = "size";
-    span_size.innerHTML = kb + " KB";
+    span_size.textContent = kb + " KB";
 
     div_details.append(span_name);
     div_details.append(finput_name);
@@ -614,6 +614,13 @@ class UImf {
         if (typeof updateNumberofLayers === "function") {
           updateNumberofLayers(lyr.section || "Archivos");
         }
+        if (window.activeLayersOrderInstance) {
+          window.activeLayersOrderInstance.syncActiveLayersOrder();
+          window.activeLayersOrderInstance.updateBadge();
+          if (window.activeLayersOrderInstance.isPanelOpen()) {
+            window.activeLayersOrderInstance.render();
+          }
+        }
         this.renderAddedLayers(container);
       };
 
@@ -736,6 +743,13 @@ function addLayersfromFiles() {
   showTotalNumberofLayers();
   if (typeof uimodalfs !== "undefined" && typeof uimodalfs.renderAddedLayers === "function") {
     uimodalfs.renderAddedLayers();
+  }
+  if (window.activeLayersOrderInstance) {
+    window.activeLayersOrderInstance.syncActiveLayersOrder();
+    window.activeLayersOrderInstance.updateBadge();
+    if (window.activeLayersOrderInstance.isPanelOpen()) {
+      window.activeLayersOrderInstance.render();
+    }
   }
 }
 

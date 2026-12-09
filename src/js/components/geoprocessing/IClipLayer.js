@@ -330,24 +330,135 @@ class IClipLayer {
     return turf.polygon([coords]);
   }
 
+  /**
+   * Determina si el polígono de recorte corresponde a un rectángulo alineado con los ejes (BBOX).
+   */
+  isAxisAlignedRectangle(poly) {
+    if (!poly || !poly.geometry) return false;
+    if (poly.geometry.type !== "Polygon") return false;
+    const rings = poly.geometry.coordinates;
+    if (!rings || rings.length !== 1) return false;
+    const coords = rings[0];
+    if (!coords || (coords.length !== 5 && coords.length !== 4)) return false;
+    const bbox = turf.bbox(poly);
+    const [minX, minY, maxX, maxY] = bbox;
+    for (let i = 0; i < coords.length; i++) {
+      const [x, y] = coords[i];
+      const onX = Math.abs(x - minX) < 1e-6 || Math.abs(x - maxX) < 1e-6;
+      const onY = Math.abs(y - minY) < 1e-6 || Math.abs(y - maxY) < 1e-6;
+      if (!onX || !onY) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Extrae todas las líneas componentes del borde de un polígono o multipolígono.
+   */
+  extractBoundaryLines(boundary) {
+    if (!boundary) return [];
+    if (boundary.type === "FeatureCollection") {
+      const lines = [];
+      turf.featureEach(boundary, (f) => {
+        lines.push(...this.extractBoundaryLines(f));
+      });
+      return lines;
+    }
+    if (!boundary.geometry) return [];
+    if (boundary.geometry.type === "LineString") {
+      return [boundary];
+    }
+    if (boundary.geometry.type === "MultiLineString") {
+      return boundary.geometry.coordinates.map((coords) => turf.lineString(coords));
+    }
+    return [];
+  }
+
+  /**
+   * Recorta una línea contra un polígono arbitrario, asegurando que solo los tramos interiores se conserven.
+   */
+  clipLineToPolygon(lineFeat, clipPoly, boundaryLines) {
+    if (turf.booleanWithin(lineFeat, clipPoly)) {
+      return [lineFeat.geometry.coordinates];
+    }
+    if (!turf.booleanIntersects(lineFeat, clipPoly)) {
+      return [];
+    }
+
+    let currentSegments = [lineFeat];
+    for (const bLine of boundaryLines) {
+      const nextSegments = [];
+      for (const seg of currentSegments) {
+        if (turf.booleanIntersects(seg, bLine)) {
+          try {
+            const split = turf.lineSplit(seg, bLine);
+            if (split && split.features && split.features.length > 0) {
+              nextSegments.push(...split.features);
+            } else {
+              nextSegments.push(seg);
+            }
+          } catch (e) {
+            nextSegments.push(seg);
+          }
+        } else {
+          nextSegments.push(seg);
+        }
+      }
+      currentSegments = nextSegments;
+    }
+
+    const insideCoords = [];
+    for (const seg of currentSegments) {
+      const coords = seg.geometry ? seg.geometry.coordinates : null;
+      if (!coords || coords.length < 2) continue;
+      const len = turf.length(seg);
+      if (len > 0) {
+        const midPoint = turf.along(seg, len / 2);
+        if (turf.booleanPointInPolygon(midPoint, clipPoly, { ignoreBoundary: false })) {
+          insideCoords.push(coords);
+        }
+      }
+    }
+    return insideCoords;
+  }
+
   clipFeatureCollection(sourceGeoJSON, clipPoly) {
     if (!sourceGeoJSON || !sourceGeoJSON.features || typeof turf === "undefined") {
       return sourceGeoJSON;
     }
 
+    const isRect = this.isAxisAlignedRectangle(clipPoly);
+    const bbox = turf.bbox(clipPoly);
     const clippedFeatures = [];
-    let boundary = null;
-    try {
-      boundary = turf.polygonToLine(clipPoly);
-    } catch (e) {}
+
+    let boundaryLines = [];
+    if (!isRect) {
+      try {
+        const boundary = turf.polygonToLine(clipPoly);
+        boundaryLines = this.extractBoundaryLines(boundary);
+      } catch (e) {}
+    }
 
     turf.featureEach(sourceGeoJSON, (feature) => {
       if (!feature || !feature.geometry) return;
       const geomType = feature.geometry.type;
 
+      // 1. Polígonos y Multipolígonos
       if (geomType === "Polygon" || geomType === "MultiPolygon") {
         try {
-          const clipped = turf.intersect(feature, clipPoly);
+          let clipped = null;
+          if (isRect) {
+            try {
+              clipped = turf.bboxClip(feature, bbox);
+            } catch (e) {}
+          }
+          if (
+            !clipped ||
+            !clipped.geometry ||
+            !clipped.geometry.coordinates ||
+            clipped.geometry.coordinates.length === 0
+          ) {
+            clipped = turf.intersect(feature, clipPoly);
+          }
           if (
             clipped &&
             clipped.geometry &&
@@ -360,15 +471,85 @@ class IClipLayer {
         } catch (err) {
           console.warn("Error recortando polígono:", err);
         }
-      } else if (geomType === "Point") {
+      }
+      // 2. Líneas y Multilíneas
+      else if (geomType === "LineString" || geomType === "MultiLineString") {
         try {
-          if (turf.booleanPointInPolygon(feature, clipPoly)) {
-            clippedFeatures.push(JSON.parse(JSON.stringify(feature)));
+          if (isRect) {
+            const clipped = turf.bboxClip(feature, bbox);
+            if (clipped && clipped.geometry && clipped.geometry.coordinates) {
+              const c = clipped.geometry.coordinates;
+              const hasData =
+                c.length > 0 &&
+                (clipped.geometry.type.includes("Multi")
+                  ? c.some((part) => part && part.length > 0)
+                  : true);
+              if (hasData) {
+                clipped.properties = Object.assign({}, feature.properties);
+                clippedFeatures.push(clipped);
+              }
+            }
+          } else {
+            const lineParts =
+              geomType === "MultiLineString"
+                ? feature.geometry.coordinates.map((coords) =>
+                    turf.lineString(coords, feature.properties)
+                  )
+                : [feature];
+
+            const insideSegments = [];
+            for (const part of lineParts) {
+              const inside = this.clipLineToPolygon(part, clipPoly, boundaryLines);
+              insideSegments.push(...inside);
+            }
+
+            if (insideSegments.length === 1) {
+              clippedFeatures.push({
+                type: "Feature",
+                properties: Object.assign({}, feature.properties),
+                geometry: {
+                  type: "LineString",
+                  coordinates: insideSegments[0],
+                },
+              });
+            } else if (insideSegments.length > 1) {
+              clippedFeatures.push({
+                type: "Feature",
+                properties: Object.assign({}, feature.properties),
+                geometry: {
+                  type: "MultiLineString",
+                  coordinates: insideSegments,
+                },
+              });
+            }
+          }
+        } catch (err) {
+          console.warn("Error recortando línea:", err);
+        }
+      }
+      // 3. Puntos
+      else if (geomType === "Point") {
+        try {
+          if (isRect) {
+            const [x, y] = feature.geometry.coordinates;
+            if (x >= bbox[0] && x <= bbox[2] && y >= bbox[1] && y <= bbox[3]) {
+              clippedFeatures.push(JSON.parse(JSON.stringify(feature)));
+            }
+          } else {
+            if (turf.booleanPointInPolygon(feature, clipPoly)) {
+              clippedFeatures.push(JSON.parse(JSON.stringify(feature)));
+            }
           }
         } catch (err) {}
-      } else if (geomType === "MultiPoint") {
+      }
+      // 4. Multipuntos
+      else if (geomType === "MultiPoint") {
         try {
           const inside = feature.geometry.coordinates.filter((coord) => {
+            if (isRect) {
+              const [x, y] = coord;
+              return x >= bbox[0] && x <= bbox[2] && y >= bbox[1] && y <= bbox[3];
+            }
             return turf.booleanPointInPolygon(turf.point(coord), clipPoly);
           });
           if (inside.length > 0) {
@@ -382,59 +563,6 @@ class IClipLayer {
             });
           }
         } catch (err) {}
-      } else if (geomType === "LineString") {
-        try {
-          if (turf.booleanWithin(feature, clipPoly)) {
-            clippedFeatures.push(JSON.parse(JSON.stringify(feature)));
-          } else if (boundary && turf.booleanIntersects(feature, clipPoly)) {
-            const split = turf.lineSplit(feature, boundary);
-            if (split && split.features && split.features.length > 0) {
-              split.features.forEach((segment) => {
-                const c = segment.geometry.coordinates;
-                if (c.length >= 2) {
-                  const mid = turf.midpoint(
-                    turf.point(c[0]),
-                    turf.point(c[c.length - 1]),
-                  );
-                  if (turf.booleanPointInPolygon(mid, clipPoly)) {
-                    segment.properties = Object.assign({}, feature.properties);
-                    clippedFeatures.push(segment);
-                  }
-                }
-              });
-            }
-          }
-        } catch (err) {
-          console.warn("Error recortando línea:", err);
-        }
-      } else if (geomType === "MultiLineString") {
-        try {
-          feature.geometry.coordinates.forEach((lineCoords) => {
-            const singleLine = turf.lineString(lineCoords, feature.properties);
-            if (turf.booleanWithin(singleLine, clipPoly)) {
-              clippedFeatures.push(singleLine);
-            } else if (boundary && turf.booleanIntersects(singleLine, clipPoly)) {
-              const split = turf.lineSplit(singleLine, boundary);
-              if (split && split.features && split.features.length > 0) {
-                split.features.forEach((segment) => {
-                  const c = segment.geometry.coordinates;
-                  if (c.length >= 2) {
-                    const mid = turf.midpoint(
-                      turf.point(c[0]),
-                      turf.point(c[c.length - 1]),
-                    );
-                    if (turf.booleanPointInPolygon(mid, clipPoly)) {
-                      segment.properties = Object.assign({}, feature.properties);
-                      clippedFeatures.push(segment);
-                    }
-                  }
-                });
-              }
-            }
-          });
-        } catch (err) {
-          console.warn("Error recortando multilínea:", err);
-        }
       }
     });
 

@@ -666,7 +666,7 @@ async function loadTemplate(data, isDefaultTemplate) {
         searchBar_ui.create_sarchbar();
       });
       $("head").append(
-        '<link rel="stylesheet" type="text/css" href="src/js/components/searchbar/searchbar.css">',
+        '<link rel="stylesheet" type="text/css" href="src/js/components/searchbar/searchbar.css?v=20261202a">',
       );
       app.dependencies.searchbar = true;
     }

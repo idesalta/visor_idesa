@@ -2069,8 +2069,12 @@ class Item extends ItemComposite {
       $("#" + this.getId()).toggleClass("active");
     } //fixes main mapabase active bug by asking if its not activated.
 
-    if (typeof this.callback == "string") {
-      this.callback = eval(this.callback);
+    if (typeof this.callback === "string") {
+      if (typeof window[this.callback] === "function") {
+        this.callback = window[this.callback];
+      } else {
+        this.callback = null;
+      }
     }
 
     this.visible = !this.visible;
