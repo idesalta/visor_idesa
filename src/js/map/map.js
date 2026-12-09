@@ -561,7 +561,7 @@ $("body").on("pluginLoad", function (event, plugin) {
             let HTMLhead = document.querySelector("head");
             HTMLhead.insertAdjacentHTML(
               "beforeend",
-              '<link rel="stylesheet" type="text/css" href="src/js/components/geoprocessing/geoprocessing.css">',
+              '<link rel="stylesheet" type="text/css" href="src/js/components/geoprocessing/geoprocessing.css?v=20261116c">',
             );
             HTMLhead.insertAdjacentHTML(
               "beforeend",
@@ -592,6 +592,11 @@ $("body").on("pluginLoad", function (event, plugin) {
                   if (process.geoprocess === "clipLayer") {
                     app._loadScript(
                       "./src/js/components/geoprocessing/IClipLayer.js",
+                    );
+                  }
+                  if (process.geoprocess === "qfieldPackage") {
+                    app._loadScript(
+                      "./src/js/components/geoprocessing/IQFieldPackage.js?v=20261117a",
                     );
                   }
                   geoProcessingManager.getNewProcessPrefix();
@@ -2922,6 +2927,10 @@ $("body").on("pluginLoad", function (event, plugin) {
               {
                 id: geoProcessingManager.GEOPROCESS.clipLayer,
                 process: "clipLayer",
+              },
+              {
+                id: geoProcessingManager.GEOPROCESS.qfieldPackage,
+                process: "qfieldPackage",
               },
             ];
 

@@ -82,7 +82,8 @@
     },
 
     'setOpacity': function (opacity) {
-      this.options.opacity = opacity;
+      var parsed = parseFloat(opacity);
+      this.options.opacity = isNaN(parsed) ? opacity : parsed;
       if (this._overlay) {
         this._overlay.setOpacity(opacity);
       }
@@ -261,6 +262,8 @@
       this._source.removeSubLayer(this._name);
     },
     'setOpacity': function (opacity) {
+      var parsed = parseFloat(opacity);
+      this.options.opacity = isNaN(parsed) ? opacity : parsed;
       this._source.setOpacity(opacity);
     },
     'bringToBack': function () {
@@ -390,7 +393,9 @@
         }
         this._currentOverlay = overlay;
         overlay.setOpacity(
-          this.options.opacity ? this.options.opacity : 1
+          typeof this.options.opacity === 'number' && !isNaN(this.options.opacity)
+            ? this.options.opacity
+            : 1
         );
         if (this.options.isBack === true) {
           overlay.bringToBack();

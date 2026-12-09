@@ -871,6 +871,13 @@ function clickGeometryLayer(layer) {
     }
   });
   showTotalNumberofLayers();
+  if (window.activeLayersOrderInstance) {
+    window.activeLayersOrderInstance.syncActiveLayersOrder();
+    window.activeLayersOrderInstance.updateBadge();
+    if (window.activeLayersOrderInstance.isPanelOpen()) {
+      window.activeLayersOrderInstance.render();
+    }
+  }
 }
 
 function clickWMSLayer(layer, layer_item, fileName) {
@@ -926,6 +933,13 @@ function clickWMSLayer(layer, layer_item, fileName) {
 
   updateNumberofLayers(sectionName);
   showTotalNumberofLayers();
+  if (window.activeLayersOrderInstance) {
+    window.activeLayersOrderInstance.syncActiveLayersOrder();
+    window.activeLayersOrderInstance.updateBadge();
+    if (window.activeLayersOrderInstance.isPanelOpen()) {
+      window.activeLayersOrderInstance.render();
+    }
+  }
 }
 
 function geoprocessModalIsOpen() {

@@ -78,7 +78,7 @@ const PLUGINS = {
   locate: _PATH + "leaflet-locate/L.Control.Locate.min.js",
   MousePosition: _PATH + "leaflet-mouseposition/src/L.Control.MousePosition.js",
   Measure: _PATH + "leaflet-measure/leaflet-measure.js",
-  betterWMS: _PATH + "leaflet-wms/leaflet.wms.js",
+  betterWMS: _PATH + "leaflet-wms/leaflet.wms.js?v=20261202a",
   graticula: _PATH + "leaflet-simplegraticule/L.SimpleGraticule.js",
   WMTS: _PATH + "leaflet-wmts/leaflet-tilelayer-wmts.js",
   elevation: _PATH + "leaflet-elevation/leaflet-elevation.js",
@@ -87,7 +87,7 @@ const PLUGINS = {
     _PATH +
     "leaflet-simple-map-screenshoter/leaflet-simple-map-screenshoter.js",
   turf: "src/js/plugins/turf/turf.min.js",
-  pdfPrinter: "src/js/components/pdfPrinter/pdfPrinter.js",
+  pdfPrinter: "src/js/components/pdfPrinter/pdfPrinter.js?v=20261202d",
   FullScreen: "src/js/components/fullscreen/fullscreen.js",
   geoprocessing: "src/js/components/geoprocessing/geoprocessing.js",
   loadLayer: "src/js/components/loadLayersModal/loadLayersModal.js",
