@@ -337,6 +337,26 @@
         "content": "Datos"
       },
       "type": "wmslayer",
+      "peso": 120,
+      "nombre": "Hidrografía",
+      "short_abstract": "Ríos, lagos, humedales, etc.",
+      "class": "",
+      "seccion": "hidro",
+      "servicio": "wms",
+      "version": "1.3.0",
+      "feature_info_format": "application/json",
+      "host": "https://geoportal.salta.gob.ar/geoserver/wms",
+      "allowed_layers": [
+        "geonode:potencial_anegamiento_topografico"
+      ]
+    },
+    {
+      "tab": {
+        "id": "Datos",
+        "searcheable": true,
+        "content": "Datos"
+      },
+      "type": "wmslayer",
       "peso": 130,
       "nombre": "Geografía social",
       "short_abstract": "Asentamientos urbanos, salud, edificaciones, etc. ",
@@ -351,7 +371,9 @@
         "geonode:rfes",
         "geonode:ciencia_y_tecnica_idesa",
         "geonode:establecimientos_educativos",
-        "geonode:output_point_layer"
+        "geonode:output_point_layer",
+        "geonode:manzanas_coincidentes_anegamiento",
+        "geonode:mapa_riesgos_valoracion"
       ]
     },
     {
@@ -393,7 +415,11 @@
       "host": "https://geoportal.salta.gob.ar/geoserver/wms",
       "allowed_layers": [
         "geonode:red_vial_cc2a06125d06188e13129a57caa71dff",
-        "geonode:v_eje_vias"
+        "geonode:v_eje_vias",
+        "geonode:manzanas_disponibilidad_transporte",
+        "geonode:manzanas_proximidad_transporte",
+        "geonode:paradas_saeta",
+        "geonode:recorridos_transporte_publico"
       ]
     },
     {
@@ -436,12 +462,12 @@
       "host": "https://geo-nodo01.inta.gob.ar/geoserver/wms",
       "allowed_layers": [
         "geonode:p_ep_balanceh_7354439de7a8b0eca1f2ec3fff94d0f0",
-        "geonode:emas_cr_salju",
         "geonode:indice_aridez_demartone_17bc70943cefbec0e083881c5b3054e3",
         "geonode:isohietas_noa",
         "geonode:precipitacion_anual_dc870cab9d9f2e51c70015aab0a84869",
         "geonode:red_pluviometrosinta",
-        "geonode:13_tempera_anual_d05a5c7cfea478b26501471d4953a160"
+        "geonode:13_tempera_anual_d05a5c7cfea478b26501471d4953a160",
+        "geonode:ema_salta_jujuy"
       ]
     },
     {
@@ -495,7 +521,28 @@
       "feature_info_format": "application/json",
       "host": "https://geoportal.salta.gob.ar/geoserver/wms",
       "allowed_layers": [
-        "geonode:emprendedores_por_barrio"
+        "geonode:emprendedores_por_barrio",
+        "geonode:fragmentacion_urbana"
+      ]
+    },
+    {
+      "tab": {
+        "id": "Municipios",
+        "searcheable": true,
+        "content": "Municipios"
+      },
+      "type": "wmslayer",
+      "peso": 75,
+      "nombre": "Capital",
+      "short_abstract": "Municipio Capital",
+      "class": "",
+      "seccion": "capital",
+      "servicio": "wms",
+      "version": "1.3.0",
+      "feature_info_format": "application/json",
+      "host": "https://geoportal.salta.gob.ar/geoserver/wms",
+      "allowed_layers": [
+        "geonode:fragmentacion_urbana_4fec8adf05fd678d51e141aaff65866c"
       ]
     }
   ],

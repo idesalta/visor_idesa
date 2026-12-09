@@ -131,6 +131,11 @@
         "name": "Recortar capa",
         "geoprocess": "clipLayer",
         "namePrefix": "recorte_"
+      },
+      {
+        "name": "Paquete para QField / Campo",
+        "geoprocess": "qfieldPackage",
+        "namePrefix": "qfield_"
       }
     ]
   },
